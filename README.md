@@ -11,65 +11,53 @@
 - **Clickable controls:** every word pop-up now has **Pronounce** and **Slow** buttons, so mouse users
   get TTS too.
 - **Voice engines (Options → Text-to-Speech):**
-  - **Auto (default):** tries the local **Qwen3-TTS 0.6B GPU helper** first, then **Kokoro** (CPU
-    helper), then Youdao's online Mandarin voice, then Google Translate's online voice, then the
-    browser's built-in speech synthesis.
-  - **Qwen3-TTS 0.6B offline neural** — state-of-the-art local quality on an NVIDIA GPU through the
-    optional helper (see below).
-  - **Kokoro offline neural** — fast, high-quality CPU-friendly neural TTS through the same helper.
+  - **Auto (default):** tries the local **Qwen3-TTS 0.6B GPU helper** first, then Youdao's online
+    Mandarin voice, then Google Translate's online voice, then the browser's built-in speech
+    synthesis.
+  - **Qwen3-TTS 0.6B offline neural** — best local quality on an NVIDIA GPU through the helper
+    (see below).
   - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline, basic)**.
-  - **Qwen3 voice** (five Chinese voices) and **Kokoro voice** (four curated voices) selectors.
+  - **Qwen3 voice** selector with five Chinese voices.
   - Use **Test pronunciation** in Options to compare engines and speeds.
 - **Optional auto-play:** speak a new word automatically when its pop-up opens (off by default).
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.
 
-Online voices send only the looked-up word to Youdao or Google Translate. Choose **Qwen3-TTS**,
-**Kokoro**, or **Browser / system voice** if you want no words to leave your computer.
+Online voices send only the looked-up word to Youdao or Google Translate. Choose **Qwen3-TTS** or
+**Browser / system voice** if you want no words to leave your computer.
 
-### Optional offline neural voices: Qwen3-TTS 0.6B + Kokoro-82M
+### Optional offline neural voice: Qwen3-TTS 0.6B (NVIDIA GPU)
 
-The local helper can serve two Apache-2.0 engines on `127.0.0.1:8766`:
+The local helper serves Qwen3-TTS 12Hz 0.6B CustomVoice (Apache-2.0), a 2026 open-weight model
+with very natural Mandarin, on `127.0.0.1:8766`. It runs in BF16 on an NVIDIA GPU using about
+**2.2 GB VRAM** (tested on an RTX 4060 Laptop 8 GB at roughly 1.2–1.8 s per word with SDPA). The
+model download is about 2.4 GB.
 
-- **Qwen3-TTS 12Hz 0.6B CustomVoice (best quality):** a 2026 open-weight model with very natural
-  Mandarin. It runs in BF16 on an NVIDIA GPU using about **2.2 GB VRAM** (tested on an RTX 4060
-  Laptop 8 GB at roughly 1.2–1.8 s per word with SDPA). The model download is about 2.4 GB.
-- **Kokoro-82M v1.1-zh (CPU-friendly):** tiny and fast on CPU (around 0.2–1 s per word), 103 voices,
-  and no GPU required. Model download is about 365 MB (`ZHONGWEN_TTS_QUANT=int8` selects a ~150 MB
-  int8 model instead).
-
-Install once. `install.sh` installs Kokoro and, if it detects an NVIDIA GPU, also installs
-Qwen3-TTS automatically:
+Install once (requires an NVIDIA GPU):
 
 ```bash
 cd ~/Projects/zhongwen
 helper/install.sh
 ```
 
-To install Qwen3-TTS separately (or on a machine where the GPU wasn't detected automatically):
-
-```bash
-helper/install-qwen3.sh
-```
-
 Start the helper while you want offline neural speech (keep this terminal open, or run it as a
-service). It loads every installed engine: Qwen3 on the GPU and Kokoro on the CPU.
+service). If you added the recommended bash alias, simply run `zhongwen-tts`:
 
 ```bash
-helper/start.sh
+zhongwen-tts
+# or: helper/start.sh
 ```
 
-Then open **Options → Text-to-Speech** and pick **Qwen3-TTS 0.6B offline neural**, **Kokoro offline
-neural**, or leave **Auto**, which prefers Qwen3, then Kokoro, then the online voices. Everything is
-installed under `~/.local/share/zhongwen-tts/`; no system packages or root access are needed. The
-helper binds only to `127.0.0.1` and never sends text over the network.
+Then open **Options → Text-to-Speech** and pick **Qwen3-TTS 0.6B offline neural**, or leave
+**Auto**, which prefers Qwen3-TTS and falls back to the online voices. Everything is installed under
+`~/.local/share/zhongwen-tts/`; no system packages or root access are needed. The helper binds only
+to `127.0.0.1` and never sends text over the network.
 
-**Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s on Qwen3,
-0.2–0.4 s on Kokoro), then saved to `~/.local/share/zhongwen-tts/cache/<engine>/<voice>/`. Every
-later playback of that word and voice is served from disk in milliseconds, even after restarting
-the helper or Firefox. Pass `--no-cache` to `helper/start.sh` to disable the disk cache, or
-`--cache-dir PATH` to move it.
+**Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s), then
+saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Every later playback of that word and
+voice is served from disk in milliseconds, even after restarting the helper or Firefox. Pass
+`--no-cache` to `helper/start.sh` to disable the disk cache, or `--cache-dir PATH` to move it.
 
 ### Install this fork in Firefox
 

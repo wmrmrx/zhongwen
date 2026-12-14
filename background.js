@@ -66,11 +66,12 @@ let zhongwenOptions = window.zhongwenOptions = {
     vocab: localStorage['vocab'] || 'yes',
     simpTrad: localStorage['simpTrad'] || 'classic',
     toneColorScheme: localStorage['toneColorScheme'] || 'standard',
-    ttsEngine: localStorage['ttsEngine'] || 'auto',
+    ttsEngine: localStorage['ttsEngine'] === 'kokoro'
+        ? 'auto'
+        : (localStorage['ttsEngine'] || 'auto'),
     ttsAutoPlay: localStorage['ttsAutoPlay'] || 'no',
-    kokoroVoice: localStorage['kokoroVoice'] || 'zf_001',
     qwen3Voice: localStorage['qwen3Voice'] || 'vivian',
-    kokoroUrl: localStorage['kokoroUrl'] || 'http://127.0.0.1:8766'
+    helperUrl: localStorage['helperUrl'] || localStorage['kokoroUrl'] || 'http://127.0.0.1:8766'
 };
 
 const TTS_TIMEOUT_MS = 6000;
@@ -148,18 +149,15 @@ async function fetchOnlineTts(engine, text) {
     }
 }
 
-async function fetchLocalTts(engine, text, voice) {
-    const baseUrl = (zhongwenOptions.kokoroUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
-    const defaultVoice = engine === 'qwen3'
-        ? (zhongwenOptions.qwen3Voice || 'vivian')
-        : (zhongwenOptions.kokoroVoice || 'zf_001');
-    const voiceName = voice || defaultVoice;
-    const cacheKey = `${engine}:${voiceName}:${text}`;
+async function fetchQwen3Tts(text, voice) {
+    const baseUrl = (zhongwenOptions.helperUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
+    const voiceName = voice || zhongwenOptions.qwen3Voice || 'vivian';
+    const cacheKey = `qwen3:${voiceName}:${text}`;
     const cached = ttsCacheGet(cacheKey);
     if (cached) {
         return cached;
     }
-    const url = `${baseUrl}/tts?engine=${encodeURIComponent(engine)}&text=${encodeURIComponent(text)}`
+    const url = `${baseUrl}/tts?engine=qwen3&text=${encodeURIComponent(text)}`
         + `&voice=${encodeURIComponent(voiceName)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), LOCAL_TTS_TIMEOUT_MS);
@@ -188,7 +186,7 @@ async function fetchLocalTts(engine, text, voice) {
 }
 
 /**
- * Synthesize speech with an online or local neural voice.
+ * Synthesize speech with the local Qwen3-TTS helper or an online voice.
  *
  * Returns { ok: true, audio: dataUrl, engine } on success, or
  * { ok: false, fallback: true } when the caller should use the browser voice.
@@ -204,23 +202,18 @@ async function synthesizeSpeech(text, engine, voice) {
     let order;
     if (engine === 'qwen3') {
         order = ['qwen3'];
-    } else if (engine === 'kokoro') {
-        order = ['kokoro'];
     } else if (engine === 'youdao') {
         order = ['youdao'];
     } else if (engine === 'google') {
         order = ['google'];
     } else {
-        // Auto: prefer the best local engine when the helper is running.
-        order = ['qwen3', 'kokoro', 'youdao', 'google'];
+        // Auto: prefer the local GPU helper when it is running.
+        order = ['qwen3', 'youdao', 'google'];
     }
     for (const candidate of order) {
-        let audio = null;
-        if (candidate === 'qwen3' || candidate === 'kokoro') {
-            audio = await fetchLocalTts(candidate, clean, voice);
-        } else {
-            audio = await fetchOnlineTts(candidate, clean);
-        }
+        const audio = candidate === 'qwen3'
+            ? await fetchQwen3Tts(clean, voice)
+            : await fetchOnlineTts(candidate, clean);
         if (audio) {
             return { ok: true, audio, engine: candidate };
         }

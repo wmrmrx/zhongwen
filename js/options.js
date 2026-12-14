@@ -40,14 +40,15 @@ function loadVals() {
     const skritterTLD = localStorage['skritterTLD'] || 'com';
     document.querySelector(`input[name="skritterTLD"][value="${skritterTLD}"]`).checked = true;
 
-    const ttsEngine = localStorage['ttsEngine'] || 'auto';
+    let ttsEngine = localStorage['ttsEngine'] || 'auto';
+    if (ttsEngine === 'kokoro') {
+        // Migrate the removed CPU engine option to Auto.
+        ttsEngine = 'auto';
+    }
     document.querySelector('#ttsEngine').value = ttsEngine;
 
     const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'no';
     document.querySelector('#ttsAutoPlay').checked = ttsAutoPlay === 'yes';
-
-    const kokoroVoice = localStorage['kokoroVoice'] || 'zf_001';
-    document.querySelector('#kokoroVoice').value = kokoroVoice;
 
     const qwen3Voice = localStorage['qwen3Voice'] || 'vivian';
     document.querySelector('#qwen3Voice').value = qwen3Voice;
@@ -133,9 +134,6 @@ window.addEventListener('load', () => {
     document.querySelector('#ttsAutoPlay').addEventListener('change',
         (event) => setBooleanOption('ttsAutoPlay', event.target.checked));
 
-    document.querySelector('#kokoroVoice').addEventListener('change',
-        (event) => setOption('kokoroVoice', event.target.value));
-
     document.querySelector('#qwen3Voice').addEventListener('change',
         (event) => setOption('qwen3Voice', event.target.value));
 
@@ -178,8 +176,6 @@ async function previewSpeech(slow) {
             let voice;
             if (result.engine === 'qwen3') {
                 voice = 'Qwen3-TTS 0.6B offline (local GPU helper)';
-            } else if (result.engine === 'kokoro') {
-                voice = 'Kokoro offline (local helper)';
             } else if (result.engine === 'youdao') {
                 voice = 'Youdao online voice';
             } else {

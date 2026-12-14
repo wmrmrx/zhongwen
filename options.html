@@ -143,18 +143,17 @@
     <div class="form-group mb-4">
         <label for="ttsEngine">Voice engine</label>
         <select id="ttsEngine" name="ttsEngine" class="form-control">
-            <option value="auto">Auto — Qwen3, then Kokoro, then online, then browser fallback (recommended)</option>
-            <option value="qwen3">Qwen3-TTS 0.6B offline neural — local helper (best quality, NVIDIA GPU)</option>
-            <option value="kokoro">Kokoro offline neural — local helper (fast, CPU-friendly)</option>
+            <option value="auto">Auto — Qwen3, then online, then browser fallback (recommended)</option>
+            <option value="qwen3">Qwen3-TTS 0.6B offline neural — local helper (NVIDIA GPU)</option>
             <option value="youdao">Youdao online voice</option>
             <option value="google">Google Translate online voice</option>
             <option value="browser">Browser / system voice (offline, basic)</option>
         </select>
-        <small class="form-text text-muted">Auto prefers the local Qwen3-TTS GPU engine, then
-            Kokoro, then falls back to Youdao, Google Translate, and finally the browser's built-in
-            voice. Online voices send only the looked-up word to that provider; local neural and
-            browser voices never send words over the network. To use the local neural engines, run
-            <code>helper/install.sh</code> once and start <code>helper/start.sh</code>.</small>
+        <small class="form-text text-muted">Auto prefers the local Qwen3-TTS GPU engine, then falls
+            back to Youdao, Google Translate, and finally the browser's built-in voice. Online voices
+            send only the looked-up word to that provider; Qwen3-TTS and browser voices never send
+            words over the network. To use Qwen3-TTS, run <code>helper/install.sh</code> once and
+            start the helper with <code>zhongwen-tts</code> (or <code>helper/start.sh</code>).</small>
     </div>
 
     <div class="form-group mb-4">
@@ -167,20 +166,7 @@
             <option value="eric">Eric — lively Chengdu male (Chinese)</option>
         </select>
         <small class="form-text text-muted">Used by the Qwen3-TTS 0.6B engine. Qwen3-TTS needs an
-            NVIDIA GPU (~2.2 GB VRAM) and is installed by <code>helper/install-qwen3.sh</code>
-            (automatically when an NVIDIA GPU is detected).</small>
-    </div>
-
-    <div class="form-group mb-4">
-        <label for="kokoroVoice">Kokoro voice (local helper)</label>
-        <select id="kokoroVoice" name="kokoroVoice" class="form-control">
-            <option value="zf_001">Qinglan 晴岚 — female, clear</option>
-            <option value="zf_073">Ruoxi 若溪 — female, soft</option>
-            <option value="zm_009">Yunzhou 云舟 — male, steady</option>
-            <option value="zm_010">Jingche 景澈 — male, brighter</option>
-        </select>
-        <small class="form-text text-muted">One of 103 voices in Kokoro-82M v1.1-zh. Used by the
-            Kokoro CPU engine when the local helper is running.</small>
+            NVIDIA GPU (~2.2 GB VRAM) and is installed by <code>helper/install.sh</code>.</small>
     </div>
 
     <div class="form-group mb-4">

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Start the local Kokoro offline TTS helper for Zhongwen TTS.
+# Start the local Qwen3-TTS offline helper for Zhongwen TTS.
 # Extra arguments are passed to server.py, e.g.:
-#   helper/start.sh --port 8766 --threads 4
+#   helper/start.sh --port 8766 --no-cache
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,7 +9,7 @@ DATA_DIR="${ZHONGWEN_TTS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zhongwen
 VENV_DIR="${ZHONGWEN_TTS_VENV:-$DATA_DIR/venv}"
 
 if [ ! -x "$VENV_DIR/bin/python" ]; then
-    echo "Kokoro TTS helper is not installed yet." >&2
+    echo "Qwen3-TTS helper is not installed yet." >&2
     echo "Run: $SCRIPT_DIR/install.sh" >&2
     exit 1
 fi
