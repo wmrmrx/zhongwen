@@ -65,8 +65,126 @@ let zhongwenOptions = window.zhongwenOptions = {
     grammar: localStorage['grammar'] || 'yes',
     vocab: localStorage['vocab'] || 'yes',
     simpTrad: localStorage['simpTrad'] || 'classic',
-    toneColorScheme: localStorage['toneColorScheme'] || 'standard'
+    toneColorScheme: localStorage['toneColorScheme'] || 'standard',
+    ttsEngine: localStorage['ttsEngine'] || 'auto',
+    ttsAutoPlay: localStorage['ttsAutoPlay'] || 'no'
 };
+
+const TTS_TIMEOUT_MS = 6000;
+const TTS_CACHE_LIMIT = 80;
+const ttsCache = new Map();
+
+function ttsUrl(engine, text) {
+    const encoded = encodeURIComponent(text);
+    if (engine === 'youdao') {
+        return `https://dict.youdao.com/dictvoice?audio=${encoded}&le=zh`;
+    }
+    if (engine === 'google') {
+        return `https://translate.google.com/translate_tts?ie=UTF-8&q=${encoded}&tl=zh-CN&client=tw-ob`;
+    }
+    return null;
+}
+
+function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+}
+
+async function fetchOnlineTts(engine, text) {
+    const url = ttsUrl(engine, text);
+    if (!url) {
+        return null;
+    }
+    const cacheKey = `${engine}:${text}`;
+    if (ttsCache.has(cacheKey)) {
+        // Refresh recency so frequently used words stay cached.
+        const cached = ttsCache.get(cacheKey);
+        ttsCache.delete(cacheKey);
+        ttsCache.set(cacheKey, cached);
+        return cached;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TTS_TIMEOUT_MS);
+    try {
+        const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
+        if (!response.ok) {
+            return null;
+        }
+        const buffer = await response.arrayBuffer();
+        if (buffer.byteLength < 500 || buffer.byteLength > 2000000) {
+            return null;
+        }
+        const audio = `data:audio/mpeg;base64,${arrayBufferToBase64(buffer)}`;
+        ttsCache.set(cacheKey, audio);
+        if (ttsCache.size > TTS_CACHE_LIMIT) {
+            ttsCache.delete(ttsCache.keys().next().value);
+        }
+        return audio;
+    } catch (e) {
+        return null;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * Synthesize speech with an online voice.
+ *
+ * Returns { ok: true, audio: dataUrl, engine } on success, or
+ * { ok: false, fallback: true } when the caller should use the browser voice.
+ */
+async function synthesizeSpeech(text, engine) {
+    const clean = (text || '').trim();
+    if (!clean) {
+        return { ok: false, fallback: true };
+    }
+    if (engine === 'browser') {
+        return { ok: false, fallback: true };
+    }
+    let order;
+    if (engine === 'youdao') {
+        order = ['youdao'];
+    } else if (engine === 'google') {
+        order = ['google'];
+    } else {
+        order = ['youdao', 'google'];
+    }
+    for (const candidate of order) {
+        const audio = await fetchOnlineTts(candidate, clean);
+        if (audio) {
+            return { ok: true, audio, engine: candidate };
+        }
+    }
+    return { ok: false, fallback: true };
+}
+
+function broadcastOptions() {
+    chrome.windows.getAll({ populate: true }, windows => {
+        for (const window of windows) {
+            for (const tab of window.tabs) {
+                if (tab.id === tabIDs['wordlist'] || tab.id === tabIDs['help']) {
+                    continue;
+                }
+                chrome.tabs.sendMessage(tab.id, {
+                    type: 'config',
+                    config: zhongwenOptions
+                }, () => {
+                    // Tabs without a content script (e.g. about: pages) throw; ignore.
+                    void chrome.runtime.lastError;
+                });
+            }
+        }
+    });
+}
+
+// Exposed for options.html, which runs in a separate extension page.
+window.zhongwenSynthesizeSpeech = synthesizeSpeech;
+window.zhongwenBroadcastOptions = broadcastOptions;
 
 function activateExtension(tabId, showHelp) {
 
@@ -240,11 +358,11 @@ function enableTab(tabId) {
     }
 }
 
-function search(text) {
+async function search(text) {
 
     if (!dict) {
-        // dictionary not loaded
-        return;
+        // Load lazily if a lookup arrives before activation finished loading it.
+        dict = await loadDictionary();
     }
 
     let entry = dict.wordSearch(text);
@@ -294,11 +412,14 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
     switch (request.type) {
 
         case 'search': {
-            let response = search(request.text);
-            response.originalText = request.originalText;
-            callback(response);
+            search(request.text).then(response => {
+                if (response) {
+                    response.originalText = request.originalText;
+                }
+                callback(response);
+            });
+            return true;
         }
-            break;
 
         case 'open': {
             tabID = tabIDs[request.tabType];
@@ -316,6 +437,15 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
             }
         }
             break;
+
+        case 'tts': {
+            synthesizeSpeech(request.text, request.engine).then(result => {
+                if (typeof callback === 'function') {
+                    callback(result);
+                }
+            });
+            return true;
+        }
 
         case 'copy': {
             let txt = document.createElement('textarea');

@@ -80,6 +80,12 @@ let savedSelStartOffset = 0;
 
 let savedSelEndList = [];
 
+// Text-to-speech state
+let currentSpeechText = null;
+let currentAudio = null;
+let speechRequestId = 0;
+let lastAutoSpoken = null;
+
 // regular expression for zero-width non-joiner U+200C &zwnj;
 let zwnj = /\u200c/g;
 
@@ -91,6 +97,10 @@ function enableTab() {
 function disableTab() {
     document.removeEventListener('mousemove', onMouseMove);
     document.removeEventListener('keydown', onKeyDown);
+
+    stopSpeaking();
+    lastAutoSpoken = null;
+    currentSpeechText = null;
 
     let popup = document.getElementById('zhongwen-window');
     if (popup) {
@@ -109,6 +119,7 @@ function onKeyDown(keyDown) {
     if (keyDown.keyCode === 27) {
         // esc key pressed
         hidePopup();
+        stopSpeaking();
         return;
     }
 
@@ -184,6 +195,13 @@ function onKeyDown(keyDown) {
                     selStartDelta = 0;
                     selStartIncrement = 0;
                 }
+            }
+            break;
+
+        case 80: // 'p'
+            if (!keyDown.altKey && !keyDown.repeat) {
+                keyDown.preventDefault();
+                speakCurrent(keyDown.shiftKey);
             }
             break;
 
@@ -586,6 +604,11 @@ function processSearchResult(result) {
     }
 
     showPopup(makeHtml(result, config.tonecolors !== 'no'), savedTarget, popX, popY, false);
+
+    if (config.ttsAutoPlay === 'yes' && currentSpeechText && currentSpeechText !== lastAutoSpoken) {
+        lastAutoSpoken = currentSpeechText;
+        speakCurrent(false);
+    }
 }
 
 // modifies selEndList as a side-effect
@@ -639,6 +662,17 @@ function showPopup(html, elem, x, y, looseWidth) {
     if (!popup) {
         popup = document.createElement('div');
         popup.setAttribute('id', 'zhongwen-window');
+        popup.addEventListener('click', event => {
+            const target = event.target && event.target.closest
+                ? event.target.closest('[data-zhongwen-tts]')
+                : null;
+            if (!target) {
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            speakCurrent(target.getAttribute('data-zhongwen-tts') === 'slow');
+        });
         document.documentElement.appendChild(popup);
     }
 
@@ -967,7 +1001,191 @@ function makeHtml(result, showToneColors) {
     savedSearchResults.grammar = result.grammar;
     savedSearchResults.vocab = result.vocab;
 
+    currentSpeechText = texts.length > 0 ? texts[0][0] : null;
+    if (currentSpeechText) {
+        html += makeTtsBar();
+    }
+
     return html;
+}
+
+function makeTtsBar() {
+    return '<div class="tts-bar">'
+        + '<button type="button" class="tts-btn" data-zhongwen-tts="normal" title="Pronounce (P)">'
+        + '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm11.5 3a3.5 3.5 0 0 0-2-3.15v6.3a3.5 3.5 0 0 0 2-3.15z"/></svg>'
+        + '<span>Pronounce</span><kbd>P</kbd></button>'
+        + '<button type="button" class="tts-btn" data-zhongwen-tts="slow" title="Pronounce slowly (Shift+P)">'
+        + '<span>Slow</span><kbd>&#8679;P</kbd></button>'
+        + '<span class="tts-status" aria-live="polite"></span>'
+        + '</div>';
+}
+
+function pickChineseVoice(voices) {
+    if (!voices || !voices.length) {
+        return null;
+    }
+    const chinese = voices.filter(voice => {
+        const lang = (voice.lang || '').toLowerCase().replace('_', '-');
+        const name = (voice.name || '').toLowerCase();
+        return lang === 'zh'
+            || lang.startsWith('zh-')
+            || lang.startsWith('cmn')
+            || /chinese|mandarin|中文|普通话/.test(name);
+    });
+    if (!chinese.length) {
+        return null;
+    }
+    return chinese.find(voice => /^zh-(cn|sg)/i.test((voice.lang || '').replace('_', '-')))
+        || chinese.find(voice => /^cmn/i.test(voice.lang || ''))
+        || chinese[0];
+}
+
+function setTtsStatus(text, isError) {
+    const popup = document.getElementById('zhongwen-window');
+    const status = popup ? popup.querySelector('.tts-status') : null;
+    if (!status) {
+        return;
+    }
+    status.textContent = text;
+    status.classList.toggle('tts-error', Boolean(isError));
+}
+
+function stopSpeaking() {
+    speechRequestId++;
+    if (currentAudio) {
+        try {
+            currentAudio.pause();
+        } catch (e) {
+            // ignore
+        }
+        currentAudio.src = '';
+        currentAudio = null;
+    }
+    if (window.speechSynthesis) {
+        try {
+            window.speechSynthesis.cancel();
+        } catch (e) {
+            // ignore
+        }
+    }
+    setTtsStatus('');
+}
+
+function speakCurrent(slow) {
+    if (!currentSpeechText) {
+        return;
+    }
+    const text = currentSpeechText;
+    const engine = (config && config.ttsEngine) || 'auto';
+
+    stopSpeaking();
+    const requestId = ++speechRequestId;
+
+    if (engine === 'browser') {
+        speakWithBrowser(text, slow, requestId);
+        return;
+    }
+
+    setTtsStatus('Loading audio\u2026');
+    chrome.runtime.sendMessage({
+        type: 'tts',
+        text: text,
+        engine: engine
+    }, response => {
+        if (requestId !== speechRequestId) {
+            return;
+        }
+        if (chrome.runtime.lastError || !response || !response.ok || !response.audio) {
+            speakWithBrowser(text, slow, requestId);
+            return;
+        }
+        playOnlineAudio(text, response.audio, slow, requestId);
+    });
+}
+
+function playOnlineAudio(text, audioUrl, slow, requestId) {
+    try {
+        const audio = new Audio(audioUrl);
+        audio.playbackRate = slow ? 0.65 : 1;
+        try {
+            audio.preservesPitch = true;
+            audio.mozPreservesPitch = true;
+        } catch (e) {
+            // ignore
+        }
+        currentAudio = audio;
+        audio.addEventListener('ended', () => {
+            if (requestId === speechRequestId) {
+                currentAudio = null;
+                setTtsStatus('');
+            }
+        });
+        audio.addEventListener('error', () => {
+            if (requestId === speechRequestId) {
+                currentAudio = null;
+                speakWithBrowser(text, slow, requestId);
+            }
+        });
+        setTtsStatus(slow ? 'Playing slowly\u2026' : 'Playing\u2026');
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(error => {
+                if (requestId !== speechRequestId) {
+                    return;
+                }
+                currentAudio = null;
+                if (error && error.name === 'NotAllowedError') {
+                    setTtsStatus('Press P to listen', true);
+                } else {
+                    speakWithBrowser(text, slow, requestId);
+                }
+            });
+        }
+    } catch (e) {
+        speakWithBrowser(text, slow, requestId);
+    }
+}
+
+function speakWithBrowser(text, slow, requestId) {
+    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+        setTtsStatus('Speech is not supported here', true);
+        return;
+    }
+    try {
+        const synth = window.speechSynthesis;
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'zh-CN';
+        utterance.rate = slow ? 0.6 : 0.95;
+        utterance.pitch = 1;
+        const voice = pickChineseVoice(synth.getVoices());
+        if (voice) {
+            utterance.voice = voice;
+        }
+        utterance.onstart = () => {
+            if (requestId === speechRequestId) {
+                setTtsStatus('Speaking\u2026');
+            }
+        };
+        utterance.onend = () => {
+            if (requestId === speechRequestId) {
+                setTtsStatus('');
+            }
+        };
+        utterance.onerror = event => {
+            if (requestId !== speechRequestId) {
+                return;
+            }
+            if (event.error === 'canceled' || event.error === 'interrupted') {
+                return;
+            }
+            setTtsStatus('Voice unavailable', true);
+        };
+        setTtsStatus('Speaking\u2026');
+        synth.speak(utterance);
+    } catch (e) {
+        setTtsStatus('Voice unavailable', true);
+    }
 }
 
 let tones = {
@@ -1087,6 +1305,8 @@ let miniHelp = `
     <tr><td><b>n&nbsp;:</b></td><td>&nbsp;Next word</td></tr>
     <tr><td><b>b&nbsp;:</b></td><td>&nbsp;Previous character</td></tr>
     <tr><td><b>m&nbsp;:</b></td><td>&nbsp;Next character</td></tr>
+    <tr><td><b>p&nbsp;:</b></td><td>&nbsp;Pronounce word (text-to-speech)</td></tr>
+    <tr><td><b>Shift p&nbsp;:</b></td><td>&nbsp;Pronounce word slowly</td></tr>
     <tr><td><b>&nbsp;</b></td><td>&nbsp;</td></tr>
     <tr><td><b>a&nbsp;:</b></td><td>&nbsp;Alternate pop-up location</td></tr>
     <tr><td><b>y&nbsp;:</b></td><td>&nbsp;Move pop-up location down</td></tr>
@@ -1122,6 +1342,9 @@ chrome.runtime.onMessage.addListener(
             case 'enable':
                 enableTab();
                 config = request.config;
+                break;
+            case 'config':
+                config = Object.assign({}, config, request.config);
                 break;
             case 'disable':
                 disableTab();

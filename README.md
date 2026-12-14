@@ -1,3 +1,56 @@
+# 中文 Zhongwen TTS (Firefox fork)
+
+> **This is a fork of [cschiller/zhongwen](https://github.com/cschiller/zhongwen) based on its
+> `firefox` branch.** It keeps Zhongwen's dictionary, word list, and keyboard-first reading flow,
+> and adds Mandarin text-to-speech pronunciation. Licensed under GPL-2.0, like upstream.
+
+## TTS fork additions
+
+- **Speak the current word:** press <kbd>P</kbd> while a pop-up is open. Press <kbd>Shift</kbd> + <kbd>P</kbd>
+  for slow playback.
+- **Clickable controls:** every word pop-up now has **Pronounce** and **Slow** buttons, so mouse users
+  get TTS too.
+- **Voice engines (Options → Text-to-Speech):**
+  - **Auto (default):** tries Youdao's online Mandarin voice, then Google Translate's online voice,
+    then falls back to the browser's built-in speech synthesis.
+  - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline)**.
+  - Use **Test pronunciation** in Options to compare engines and speeds.
+- **Optional auto-play:** speak a new word automatically when its pop-up opens (off by default).
+- **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
+- **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
+  finished loading.
+
+Online voices send only the looked-up word to Youdao or Google Translate. Choose **Browser / system
+voice** if you want fully offline playback.
+
+### Install this fork in Firefox
+
+No build step is required:
+
+1. Open `about:debugging#/runtime/this-firefox` in Firefox.
+2. Click **Load Temporary Add-on…**.
+3. Select `manifest.json` in this folder (or a packaged `.xpi` from `dist/`).
+
+Temporary add-ons are removed when Firefox closes. For a permanent unsigned install, use a Firefox
+build that allows unsigned extensions (`xpinstall.signatures.required = false` in Developer Edition
+or Nightly) with the packaged XPI, or sign the XPI through Mozilla Add-ons. To build the XPI:
+
+```bash
+python3 tools/package.py
+```
+
+### Quick usage
+
+1. Click the Zhongwen toolbar icon to turn it on.
+2. Hover a Chinese word and use <kbd>N</kbd> for the next word, <kbd>M</kbd> for the next character,
+   or <kbd>B</kbd> for the previous character.
+3. Press <kbd>P</kbd> to pronounce the highlighted word, or <kbd>Shift</kbd> + <kbd>P</kbd> to hear it
+   slowly. Press <kbd>Esc</kbd> to dismiss the pop-up and stop playback.
+
+---
+
+The rest of this README is the upstream Zhongwen documentation.
+
 # 中文 Zhongwen
 
 [![Chrome Web Store Version](https://img.shields.io/chrome-web-store/v/kkmlkkjojmombglmlpbpapmhcaljjkde)](https://chrome.google.com/webstore/detail/zhongwen-chinese-english/kkmlkkjojmombglmlpbpapmhcaljjkde)
@@ -29,6 +82,9 @@ It also contains useful features for learners of the Chinese language.
   window.
 - Also supports keyboard navigation for translating the next character, the
   next word, or the previous character.
+- **TTS fork addition:** speaks the highlighted word in Mandarin with
+  <kbd>P</kbd> (normal) or <kbd>Shift</kbd> + <kbd>P</kbd> (slow), using a
+  natural online voice with an offline browser-voice fallback.
 - Allows you to add words to a built-in word list. Words from this list can be
   exported to a text file for further processing, such as importing the words
   into [Anki](https://apps.ankiweb.net).
@@ -122,6 +178,8 @@ pressing keys on your keyboard:
 - Pressing <kbd>M</kbd> moves to the next character. (This is different from 
   pressing <kbd>N</kbd> if you're currently over a word that consists of two or 
   more characters.)
+- Pressing <kbd>P</kbd> pronounces the current word using text-to-speech.
+  Press <kbd>Shift</kbd> + <kbd>P</kbd> to hear it slowly. (TTS fork addition.)
 - Sometimes the pop-up window is hiding the text you're looking at. You can move
   it out of the way using <kbd>X</kbd> and <kbd>Y</kbd> on the keyboard (this 
   moves the pop-up window up or down), or hit <kbd>A</kbd> once or twice to move

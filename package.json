@@ -1,7 +1,7 @@
 {
-  "name": "zhongwen",
-  "version": "5.17.0",
-  "description": "Chinese Pop-Up Dictionary",
+  "name": "zhongwen-tts",
+  "version": "5.18.0",
+  "description": "Zhongwen Firefox fork with text-to-speech pronunciation",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cschiller/zhongwen.git"

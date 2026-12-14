@@ -1,11 +1,16 @@
 {
   "manifest_version": 2,
-  "name": "Zhongwen: The Popular Chinese Learning Tool",
-  "short_name": "Zhongwen",
-  "version": "5.17.0",
-  "author": "Christian Schiller",
+  "name": "Zhongwen TTS: Chinese-English Dictionary",
+  "short_name": "Zhongwen TTS",
+  "version": "5.18.0",
+  "author": "Christian Schiller (Zhongwen); TTS fork contributors",
   "homepage_url": "https://github.com/cschiller/zhongwen",
-  "description": "Official Firefox port of the Zhongwen Chrome extension. Chinese-English dictionary and learning tool.",
+  "description": "Zhongwen Firefox fork with keyboard navigation, hover dictionary, and text-to-speech pronunciation.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "zhongwen-tts@fork.local"
+    }
+  },
   "icons": {
     "16": "images/zhongwen16.png",
     "48": "images/zhongwen48.png",
@@ -40,7 +45,9 @@
   },
   "permissions": [
     "contextMenus",
-    "tabs"
+    "tabs",
+    "https://dict.youdao.com/*",
+    "https://translate.google.com/*"
   ],
   "commands": {
     "_execute_browser_action": {

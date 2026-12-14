@@ -237,3 +237,108 @@
 #zhongwen-window.tonecolor-hanping .tone5 {
   color: #a0a0a0;
 }
+
+/* Text-to-speech controls */
+#zhongwen-window .tts-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(0, 0, 0, 0.14) !important;
+}
+
+#zhongwen-window.background-blue .tts-bar,
+#zhongwen-window.background-black .tts-bar {
+  border-top-color: rgba(255, 255, 255, 0.24) !important;
+}
+
+#zhongwen-window .tts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  user-select: none;
+  -moz-user-select: none;
+}
+
+#zhongwen-window .tts-btn:focus-visible {
+  outline: 2px solid #2a7ab0 !important;
+  outline-offset: 1px;
+}
+
+#zhongwen-window .tts-btn svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+  flex: none;
+}
+
+#zhongwen-window .tts-btn kbd {
+  font-family: inherit;
+  font-size: 10px;
+  opacity: 0.65;
+  padding: 0 3px;
+  border: 1px solid currentColor !important;
+  border-radius: 3px;
+  line-height: 1.3;
+}
+
+#zhongwen-window .tts-status {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+#zhongwen-window .tts-status.tts-error {
+  color: #a3231c;
+  opacity: 1;
+}
+
+#zhongwen-window.background-yellow .tts-btn,
+#zhongwen-window.background-lightblue .tts-btn {
+  color: #141414;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+#zhongwen-window.background-yellow .tts-btn:hover,
+#zhongwen-window.background-lightblue .tts-btn:hover {
+  background: rgba(0, 0, 0, 0.17);
+}
+
+#zhongwen-window.background-yellow .tts-btn:active,
+#zhongwen-window.background-lightblue .tts-btn:active {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+#zhongwen-window.background-yellow .tts-status.tts-error,
+#zhongwen-window.background-lightblue .tts-status.tts-error {
+  color: #a3231c;
+}
+
+#zhongwen-window.background-blue .tts-btn,
+#zhongwen-window.background-black .tts-btn {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+#zhongwen-window.background-blue .tts-btn:hover,
+#zhongwen-window.background-black .tts-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+#zhongwen-window.background-blue .tts-btn:active,
+#zhongwen-window.background-black .tts-btn:active {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+#zhongwen-window.background-blue .tts-status.tts-error,
+#zhongwen-window.background-black .tts-status.tts-error {
+  color: #ffb4ab;
+}

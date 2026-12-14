@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Zhongwen Options</title>
+    <title>Zhongwen TTS Options</title>
     <meta charset="utf-8"/>
     <link rel="shortcut icon" href="images/zhongwen.png"/>
     <link rel="stylesheet" type="text/css" href="css/bootstrap.min.css"/>
 </head>
 <body>
 <div class="container">
-    <h1 class="my-3">Options for the Zhongwen Browser Extension</h1>
+    <h1 class="my-3">Options for Zhongwen TTS</h1>
 
     <h2 class="mb-3">Appearance of the Pop-up Window</h2>
 
@@ -132,6 +132,46 @@
             <input type="checkbox" class="custom-control-input" id="vocab" name="vocab">
             <label class="custom-control-label" for="vocab">Show vocabulary notes.</label>
         </div>
+    </div>
+
+    <h2 class="mb-3">Text-to-Speech (TTS)</h2>
+
+    <p>Press <kbd>P</kbd> while a pop-up is open to hear the word, or <kbd>Shift</kbd> + <kbd>P</kbd>
+        to hear it slowly. You can also click the <b>Pronounce</b> and <b>Slow</b> buttons in the
+        pop-up window.</p>
+
+    <div class="form-group mb-4">
+        <label for="ttsEngine">Voice engine</label>
+        <select id="ttsEngine" name="ttsEngine" class="form-control">
+            <option value="auto">Auto — online voice with offline fallback (recommended)</option>
+            <option value="youdao">Youdao online voice</option>
+            <option value="google">Google Translate online voice</option>
+            <option value="browser">Browser / system voice (offline)</option>
+        </select>
+        <small class="form-text text-muted">Online voices send only the looked-up word to Youdao or
+            Google Translate. Auto tries Youdao, then Google, and finally falls back to your
+            browser's built-in speech synthesis if no audio can be loaded.</small>
+    </div>
+
+    <div class="form-group mb-4">
+        <label>Automatic playback</label>
+        <div class="custom-control custom-checkbox">
+            <input type="checkbox" class="custom-control-input" id="ttsAutoPlay" name="ttsAutoPlay">
+            <label class="custom-control-label" for="ttsAutoPlay">Speak automatically when a new
+                word pop-up opens.</label>
+        </div>
+    </div>
+
+    <div class="form-group mb-4">
+        <label>Test pronunciation</label>
+        <div>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="ttsTestNormal">Hear
+                你好 (normal)</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" id="ttsTestSlow">Hear
+                你好 slowly</button>
+        </div>
+        <small id="ttsTestStatus" class="form-text text-muted">Uses the voice engine selected
+            above.</small>
     </div>
 
     <h2 class="mb-3">Other Options</h2>

@@ -39,11 +39,25 @@ function loadVals() {
 
     const skritterTLD = localStorage['skritterTLD'] || 'com';
     document.querySelector(`input[name="skritterTLD"][value="${skritterTLD}"]`).checked = true;
+
+    const ttsEngine = localStorage['ttsEngine'] || 'auto';
+    document.querySelector('#ttsEngine').value = ttsEngine;
+
+    const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'no';
+    document.querySelector('#ttsAutoPlay').checked = ttsAutoPlay === 'yes';
+}
+
+function notifyConfigChanged() {
+    const bg = chrome.extension.getBackgroundPage();
+    if (bg && bg.zhongwenBroadcastOptions) {
+        bg.zhongwenBroadcastOptions();
+    }
 }
 
 function setPopupColor(popupColor) {
     localStorage['popupcolor'] = popupColor;
     chrome.extension.getBackgroundPage().zhongwenOptions.css = popupColor;
+    notifyConfigChanged();
 }
 
 function setToneColorScheme(toneColorScheme) {
@@ -58,6 +72,7 @@ function setToneColorScheme(toneColorScheme) {
 function setOption(option, value) {
     localStorage[option] = value;
     chrome.extension.getBackgroundPage().zhongwenOptions[option] = value;
+    notifyConfigChanged();
 }
 
 function setBooleanOption(option, value) {
@@ -105,7 +120,87 @@ window.addEventListener('load', () => {
         input.addEventListener('change',
             () => setOption('skritterTLD', input.getAttribute('value')));
     });
+
+    document.querySelector('#ttsEngine').addEventListener('change',
+        (event) => setOption('ttsEngine', event.target.value));
+
+    document.querySelector('#ttsAutoPlay').addEventListener('change',
+        (event) => setBooleanOption('ttsAutoPlay', event.target.checked));
+
+    document.querySelector('#ttsTestNormal').addEventListener('click',
+        () => previewSpeech(false));
+
+    document.querySelector('#ttsTestSlow').addEventListener('click',
+        () => previewSpeech(true));
 });
+
+function pickChineseVoice(voices) {
+    return voices.find(voice => /^zh[-_](cn|sg)/i.test(voice.lang || ''))
+        || voices.find(voice => /^cmn/i.test(voice.lang || ''))
+        || voices.find(voice => /^zh\b/i.test(voice.lang || ''))
+        || voices.find(voice => /chinese|mandarin/i.test(voice.name || ''))
+        || null;
+}
+
+async function previewSpeech(slow) {
+    const status = document.querySelector('#ttsTestStatus');
+    const engine = document.querySelector('#ttsEngine').value;
+    const text = '你好';
+    status.textContent = 'Loading\u2026';
+
+    let result = null;
+    const bg = chrome.extension.getBackgroundPage();
+    if (engine !== 'browser' && bg && bg.zhongwenSynthesizeSpeech) {
+        try {
+            result = await bg.zhongwenSynthesizeSpeech(text, engine);
+        } catch (e) {
+            result = null;
+        }
+    }
+
+    if (result && result.ok && result.audio) {
+        try {
+            const audio = new Audio(result.audio);
+            audio.playbackRate = slow ? 0.65 : 1;
+            await audio.play();
+            const voice = result.engine === 'youdao' ? 'Youdao' : 'Google Translate';
+            status.textContent = `Playing with ${voice} online voice${slow ? ' (slow)' : ''}.`;
+            return;
+        } catch (e) {
+            // Fall back to the browser voice below.
+        }
+    }
+
+    if (!window.speechSynthesis) {
+        status.textContent = 'Audio playback is not available in this browser.';
+        return;
+    }
+
+    try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = 'zh-CN';
+        utterance.rate = slow ? 0.6 : 0.95;
+        const voice = pickChineseVoice(window.speechSynthesis.getVoices());
+        if (voice) {
+            utterance.voice = voice;
+        }
+        utterance.onstart = () => {
+            const fallback = engine !== 'browser' && (!result || !result.ok)
+                ? ' (online voice unavailable, using offline fallback)' : '';
+            status.textContent = `Playing with browser voice${voice ? ' — ' + voice.name : ''}${fallback}.`;
+        };
+        utterance.onerror = event => {
+            if (event.error !== 'canceled' && event.error !== 'interrupted') {
+                status.textContent = 'Browser voice unavailable: ' + event.error;
+            }
+        };
+        status.textContent = 'Trying browser voice\u2026';
+        window.speechSynthesis.speak(utterance);
+    } catch (e) {
+        status.textContent = 'Voice unavailable.';
+    }
+}
 
 loadVals();
 
