@@ -121,6 +121,7 @@ class Qwen3Engine:
         # Importing qwen_tts / loading the model is noisy; keep helper logs clean.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
+            os.environ.setdefault("TRITON_DEFAULT_FP_FUSION", "1")
             import torch
             from qwen_tts import Qwen3TTSModel
 
@@ -129,6 +130,7 @@ class Qwen3Engine:
                     "CUDA GPU is not available to PyTorch (torch.cuda.is_available() is False)"
                 )
             logging.getLogger("transformers").setLevel(logging.ERROR)
+            logging.getLogger("transformers.generation.utils").setLevel(logging.ERROR)
             self.model = Qwen3TTSModel.from_pretrained(
                 str(model_dir),
                 device_map="cuda:0",
@@ -137,19 +139,34 @@ class Qwen3Engine:
             )
         self.torch = torch
         self.lock = threading.Lock()
+        self._schedule_lock = threading.Lock()
+        self._request_counter = 0
+        self._latest_request_id = 0
         self.sample_rate = 24000
         self.device = torch.cuda.get_device_name(0)
 
-    def synthesize(self, text: str, voice: str) -> tuple[bytes, float, int]:
+    def new_request_id(self) -> int:
+        """Register a new request; any older waiting request becomes stale."""
+        with self._schedule_lock:
+            self._request_counter += 1
+            self._latest_request_id = self._request_counter
+            return self._request_counter
+
+    def synthesize(self, text: str, voice: str, request_id: int | None = None):
+        """Synthesize, or return None if a newer request superseded this one."""
         voice_info = QWEN3_VOICES.get(voice) or QWEN3_VOICES[QWEN3_DEFAULT_VOICE]
         started = time.perf_counter()
         with self.lock:
-            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                wavs, sample_rate = self.model.generate_custom_voice(
-                    text=text,
-                    language="Chinese",
-                    speaker=voice_info["speaker"],
-                )
+            # Requests queue behind the one generation currently running. Once
+            # this request gets its turn, skip it if the user has moved on to a
+            # newer word, so stale words never pile up on the GPU.
+            if request_id is not None and request_id != self._latest_request_id:
+                return None
+            wavs, sample_rate = self.model.generate_custom_voice(
+                text=text,
+                language="Chinese",
+                speaker=voice_info["speaker"],
+            )
             try:
                 self.torch.cuda.synchronize()
             except Exception:
@@ -279,6 +296,10 @@ class TtsHandler(BaseHTTPRequestHandler):
             )
             return
 
+        # Every valid request supersedes older ones still waiting for the GPU,
+        # including cache hits (which return immediately without using the GPU).
+        request_id = engine.new_request_id()
+
         cache_file = self._cache_file(voice, text)
         if cache_file is not None and cache_file.is_file():
             try:
@@ -296,12 +317,25 @@ class TtsHandler(BaseHTTPRequestHandler):
                 pass
 
         try:
-            wav_bytes, duration, elapsed_ms = engine.synthesize(text, voice)
+            result = engine.synthesize(text, voice, request_id)
         except Exception as exc:  # pragma: no cover - defensive HTTP boundary
             traceback.print_exc()
             self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
+        if result is None:
+            self._send_json(
+                409,
+                {"ok": False, "error": "superseded by a newer request", "cancelled": True},
+            )
+            print(
+                f"[qwen3] {time.strftime('%H:%M:%S')} {voice} {len(text)} chars "
+                "-> skipped (superseded)",
+                flush=True,
+            )
+            return
+
+        wav_bytes, duration, elapsed_ms = result
         if cache_file is not None:
             try:
                 cache_file.parent.mkdir(parents=True, exist_ok=True)

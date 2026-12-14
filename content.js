@@ -85,6 +85,10 @@ let currentSpeechText = null;
 let currentAudio = null;
 let speechRequestId = 0;
 let lastAutoSpoken = null;
+let autoSpeakTimer = null;
+let autoSpeechActive = false;
+// How long the pointer must rest on a word before Auto Pronounce starts.
+const AUTO_SPEAK_DELAY_MS = 550;
 
 // regular expression for zero-width non-joiner U+200C &zwnj;
 let zwnj = /\u200c/g;
@@ -98,6 +102,7 @@ function disableTab() {
     document.removeEventListener('mousemove', onMouseMove);
     document.removeEventListener('keydown', onKeyDown);
 
+    cancelPendingAutoSpeak();
     stopSpeaking();
     lastAutoSpoken = null;
     currentSpeechText = null;
@@ -201,7 +206,7 @@ function onKeyDown(keyDown) {
         case 80: // 'p'
             if (!keyDown.altKey && !keyDown.repeat) {
                 keyDown.preventDefault();
-                speakCurrent(keyDown.shiftKey);
+                speakCurrent(keyDown.shiftKey, false);
             }
             break;
 
@@ -603,12 +608,20 @@ function processSearchResult(result) {
         highlightMatch(doc, rangeNode, selStartOffset, highlightLength, selEndList);
     }
 
-    showPopup(makeHtml(result, config.tonecolors !== 'no'), savedTarget, popX, popY, false);
+    const previousSpeechText = currentSpeechText;
+    const popupHtml = makeHtml(result, config.tonecolors !== 'no');
 
-    if (config.ttsAutoPlay === 'yes' && currentSpeechText && currentSpeechText !== lastAutoSpoken) {
-        lastAutoSpoken = currentSpeechText;
-        speakCurrent(false);
+    if (currentSpeechText !== previousSpeechText) {
+        // The pointer moved to a different word: drop stale Auto Pronounce work.
+        cancelPendingAutoSpeak();
+        if (autoSpeechActive) {
+            stopSpeaking();
+        }
+        lastAutoSpoken = null;
     }
+
+    showPopup(popupHtml, savedTarget, popX, popY, false);
+    scheduleAutoSpeak();
 }
 
 // modifies selEndList as a side-effect
@@ -671,7 +684,7 @@ function showPopup(html, elem, x, y, looseWidth) {
             }
             event.preventDefault();
             event.stopPropagation();
-            speakCurrent(target.getAttribute('data-zhongwen-tts') === 'slow');
+            speakCurrent(target.getAttribute('data-zhongwen-tts') === 'slow', false);
         });
         document.documentElement.appendChild(popup);
     }
@@ -775,6 +788,12 @@ function showPopup(html, elem, x, y, looseWidth) {
 }
 
 function hidePopup() {
+    cancelPendingAutoSpeak();
+    if (autoSpeechActive) {
+        // Auto Pronounce should stop as soon as the pointer leaves the word.
+        stopSpeaking();
+    }
+    lastAutoSpoken = null;
     let popup = document.getElementById('zhongwen-window');
     if (popup) {
         popup.style.display = 'none';
@@ -1050,7 +1069,34 @@ function setTtsStatus(text, isError) {
     status.classList.toggle('tts-error', Boolean(isError));
 }
 
+function cancelPendingAutoSpeak() {
+    if (autoSpeakTimer) {
+        clearTimeout(autoSpeakTimer);
+        autoSpeakTimer = null;
+    }
+}
+
+function scheduleAutoSpeak() {
+    cancelPendingAutoSpeak();
+    if (!config || config.ttsAutoPlay !== 'yes' || !currentSpeechText) {
+        return;
+    }
+    if (currentSpeechText === lastAutoSpoken) {
+        return;
+    }
+    const text = currentSpeechText;
+    autoSpeakTimer = setTimeout(() => {
+        autoSpeakTimer = null;
+        if (!config || config.ttsAutoPlay !== 'yes' || currentSpeechText !== text || !isVisible()) {
+            return;
+        }
+        lastAutoSpoken = text;
+        speakCurrent(false, true);
+    }, AUTO_SPEAK_DELAY_MS);
+}
+
 function stopSpeaking() {
+    autoSpeechActive = false;
     speechRequestId++;
     if (currentAudio) {
         try {
@@ -1071,14 +1117,16 @@ function stopSpeaking() {
     setTtsStatus('');
 }
 
-function speakCurrent(slow) {
+function speakCurrent(slow, isAuto) {
     if (!currentSpeechText) {
         return;
     }
     const text = currentSpeechText;
     const engine = (config && config.ttsEngine) || 'auto';
 
+    cancelPendingAutoSpeak();
     stopSpeaking();
+    autoSpeechActive = Boolean(isAuto);
     const requestId = ++speechRequestId;
 
     if (engine === 'browser') {
@@ -1117,6 +1165,7 @@ function playOnlineAudio(text, audioUrl, slow, requestId) {
         audio.addEventListener('ended', () => {
             if (requestId === speechRequestId) {
                 currentAudio = null;
+                autoSpeechActive = false;
                 setTtsStatus('');
             }
         });
@@ -1169,6 +1218,7 @@ function speakWithBrowser(text, slow, requestId) {
         };
         utterance.onend = () => {
             if (requestId === speechRequestId) {
+                autoSpeechActive = false;
                 setTtsStatus('');
             }
         };

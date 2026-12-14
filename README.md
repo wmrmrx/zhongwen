@@ -19,7 +19,10 @@
   - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline, basic)**.
   - **Qwen3 voice** selector with five Chinese voices.
   - Use **Test pronunciation** in Options to compare engines and speeds.
-- **Optional auto-play:** speak a new word automatically when its pop-up opens (off by default).
+- **Optional auto-play:** speak a new word automatically after the pointer rests on it for about
+  0.55 s (off by default). Moving to another word, moving away, or hiding the pop-up cancels
+  pending/playing auto-speech, and the helper drops superseded requests instead of processing every
+  hovered word sequentially.
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.
@@ -58,6 +61,8 @@ to `127.0.0.1` and never sends text over the network.
 saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Every later playback of that word and
 voice is served from disk in milliseconds, even after restarting the helper or Firefox. Pass
 `--no-cache` to `helper/start.sh` to disable the disk cache, or `--cache-dir PATH` to move it.
+If several pronunciation requests arrive while the GPU is busy, only the newest one is allowed to
+run next; older waiting requests return immediately as superseded.
 
 ### Install this fork in Firefox
 

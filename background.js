@@ -78,6 +78,8 @@ const TTS_TIMEOUT_MS = 6000;
 const LOCAL_TTS_TIMEOUT_MS = 30000;
 const TTS_CACHE_LIMIT = 80;
 const ttsCache = new Map();
+let ttsRequestSeq = 0;
+let activeLocalAbort = null;
 
 function ttsCacheGet(key) {
     if (!ttsCache.has(key)) {
@@ -149,7 +151,7 @@ async function fetchOnlineTts(engine, text) {
     }
 }
 
-async function fetchQwen3Tts(text, voice) {
+async function fetchQwen3Tts(text, voice, externalSignal) {
     const baseUrl = (zhongwenOptions.helperUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
     const voiceName = voice || zhongwenOptions.qwen3Voice || 'vivian';
     const cacheKey = `qwen3:${voiceName}:${text}`;
@@ -161,6 +163,14 @@ async function fetchQwen3Tts(text, voice) {
         + `&voice=${encodeURIComponent(voiceName)}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), LOCAL_TTS_TIMEOUT_MS);
+    const abortFromExternal = () => controller.abort();
+    if (externalSignal) {
+        if (externalSignal.aborted) {
+            controller.abort();
+        } else {
+            externalSignal.addEventListener('abort', abortFromExternal, { once: true });
+        }
+    }
     try {
         const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
         if (!response.ok) {
@@ -182,6 +192,9 @@ async function fetchQwen3Tts(text, voice) {
         return null;
     } finally {
         clearTimeout(timer);
+        if (externalSignal) {
+            externalSignal.removeEventListener('abort', abortFromExternal);
+        }
     }
 }
 
@@ -196,6 +209,15 @@ async function synthesizeSpeech(text, engine, voice) {
     if (!clean) {
         return { ok: false, fallback: true };
     }
+
+    // Latest request wins: cancel any in-flight local fetch and make older
+    // callers stop before falling through to another engine.
+    const seq = ++ttsRequestSeq;
+    if (activeLocalAbort) {
+        activeLocalAbort.abort();
+        activeLocalAbort = null;
+    }
+
     if (engine === 'browser') {
         return { ok: false, fallback: true };
     }
@@ -211,9 +233,24 @@ async function synthesizeSpeech(text, engine, voice) {
         order = ['qwen3', 'youdao', 'google'];
     }
     for (const candidate of order) {
-        const audio = candidate === 'qwen3'
-            ? await fetchQwen3Tts(clean, voice)
-            : await fetchOnlineTts(candidate, clean);
+        if (seq !== ttsRequestSeq) {
+            return { ok: false, fallback: true };
+        }
+        let audio;
+        if (candidate === 'qwen3') {
+            const controller = new AbortController();
+            activeLocalAbort = controller;
+            audio = await fetchQwen3Tts(clean, voice, controller.signal);
+            if (activeLocalAbort === controller) {
+                activeLocalAbort = null;
+            }
+        } else {
+            audio = await fetchOnlineTts(candidate, clean);
+        }
+        if (seq !== ttsRequestSeq) {
+            // A newer pronunciation request superseded this one.
+            return { ok: false, fallback: true };
+        }
         if (audio) {
             return { ok: true, audio, engine: candidate };
         }
