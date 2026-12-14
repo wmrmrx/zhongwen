@@ -69,11 +69,12 @@ let zhongwenOptions = window.zhongwenOptions = {
     ttsEngine: localStorage['ttsEngine'] || 'auto',
     ttsAutoPlay: localStorage['ttsAutoPlay'] || 'no',
     kokoroVoice: localStorage['kokoroVoice'] || 'zf_001',
+    qwen3Voice: localStorage['qwen3Voice'] || 'vivian',
     kokoroUrl: localStorage['kokoroUrl'] || 'http://127.0.0.1:8766'
 };
 
 const TTS_TIMEOUT_MS = 6000;
-const KOKORO_TIMEOUT_MS = 30000;
+const LOCAL_TTS_TIMEOUT_MS = 30000;
 const TTS_CACHE_LIMIT = 80;
 const ttsCache = new Map();
 
@@ -147,17 +148,21 @@ async function fetchOnlineTts(engine, text) {
     }
 }
 
-async function fetchKokoroTts(text, voice) {
+async function fetchLocalTts(engine, text, voice) {
     const baseUrl = (zhongwenOptions.kokoroUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
-    const voiceName = voice || zhongwenOptions.kokoroVoice || 'zf_001';
-    const cacheKey = `kokoro:${voiceName}:${text}`;
+    const defaultVoice = engine === 'qwen3'
+        ? (zhongwenOptions.qwen3Voice || 'vivian')
+        : (zhongwenOptions.kokoroVoice || 'zf_001');
+    const voiceName = voice || defaultVoice;
+    const cacheKey = `${engine}:${voiceName}:${text}`;
     const cached = ttsCacheGet(cacheKey);
     if (cached) {
         return cached;
     }
-    const url = `${baseUrl}/tts?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voiceName)}`;
+    const url = `${baseUrl}/tts?engine=${encodeURIComponent(engine)}&text=${encodeURIComponent(text)}`
+        + `&voice=${encodeURIComponent(voiceName)}`;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), KOKORO_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), LOCAL_TTS_TIMEOUT_MS);
     try {
         const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
         if (!response.ok) {
@@ -197,20 +202,22 @@ async function synthesizeSpeech(text, engine, voice) {
         return { ok: false, fallback: true };
     }
     let order;
-    if (engine === 'kokoro') {
+    if (engine === 'qwen3') {
+        order = ['qwen3'];
+    } else if (engine === 'kokoro') {
         order = ['kokoro'];
     } else if (engine === 'youdao') {
         order = ['youdao'];
     } else if (engine === 'google') {
         order = ['google'];
     } else {
-        // Auto: prefer the high-quality local helper when it is running.
-        order = ['kokoro', 'youdao', 'google'];
+        // Auto: prefer the best local engine when the helper is running.
+        order = ['qwen3', 'kokoro', 'youdao', 'google'];
     }
     for (const candidate of order) {
         let audio = null;
-        if (candidate === 'kokoro') {
-            audio = await fetchKokoroTts(clean, voice);
+        if (candidate === 'qwen3' || candidate === 'kokoro') {
+            audio = await fetchLocalTts(candidate, clean, voice);
         } else {
             audio = await fetchOnlineTts(candidate, clean);
         }

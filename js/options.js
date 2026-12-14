@@ -48,6 +48,9 @@ function loadVals() {
 
     const kokoroVoice = localStorage['kokoroVoice'] || 'zf_001';
     document.querySelector('#kokoroVoice').value = kokoroVoice;
+
+    const qwen3Voice = localStorage['qwen3Voice'] || 'vivian';
+    document.querySelector('#qwen3Voice').value = qwen3Voice;
 }
 
 function notifyConfigChanged() {
@@ -133,6 +136,9 @@ window.addEventListener('load', () => {
     document.querySelector('#kokoroVoice').addEventListener('change',
         (event) => setOption('kokoroVoice', event.target.value));
 
+    document.querySelector('#qwen3Voice').addEventListener('change',
+        (event) => setOption('qwen3Voice', event.target.value));
+
     document.querySelector('#ttsTestNormal').addEventListener('click',
         () => previewSpeech(false));
 
@@ -170,7 +176,9 @@ async function previewSpeech(slow) {
             audio.playbackRate = slow ? 0.65 : 1;
             await audio.play();
             let voice;
-            if (result.engine === 'kokoro') {
+            if (result.engine === 'qwen3') {
+                voice = 'Qwen3-TTS 0.6B offline (local GPU helper)';
+            } else if (result.engine === 'kokoro') {
                 voice = 'Kokoro offline (local helper)';
             } else if (result.engine === 'youdao') {
                 voice = 'Youdao online voice';

@@ -65,7 +65,21 @@ fi
 
 echo
 echo "Installed Kokoro offline TTS helper."
-echo "Start it with:"
+if [ "${ZHONGWEN_TTS_QWEN3:-auto}" != "0" ] \
+    && command -v nvidia-smi >/dev/null 2>&1 \
+    && nvidia-smi -L >/dev/null 2>&1; then
+    echo
+    echo "NVIDIA GPU detected — installing optional Qwen3-TTS 0.6B engine ..."
+    if "$SCRIPT_DIR/install-qwen3.sh"; then
+        echo "Qwen3-TTS (best quality) will be used first by Auto mode."
+    else
+        echo "Warning: Qwen3-TTS installation failed; Kokoro still works." >&2
+    fi
+else
+    echo "No NVIDIA GPU detected; skipping Qwen3-TTS. Kokoro works on CPU."
+fi
+echo
+echo "Start the helper with:"
 echo "  $SCRIPT_DIR/start.sh"
 echo
-echo "Then select 'Kokoro offline neural' (or Auto) in Zhongwen TTS Options."
+echo "Then select Auto (or Qwen3 / Kokoro) in Zhongwen TTS Options."
