@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import logging
@@ -129,6 +130,12 @@ def find_qwen3_model_dir(explicit: str | None) -> Path:
         "Qwen3-TTS model not found. Run helper/install-qwen3.sh first "
         f"(expected it under {data_dir / 'qwen3'})."
     )
+
+
+def _wav_duration(wav_bytes: bytes) -> float:
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wav:
+        frame_rate = wav.getframerate() or 24000
+        return wav.getnframes() / float(frame_rate)
 
 
 def _encode_wav(samples, sample_rate: int) -> tuple[bytes, float]:
@@ -290,8 +297,9 @@ def load_engines(args) -> tuple[dict[str, object], str | None]:
 class TtsHandler(BaseHTTPRequestHandler):
     engines: dict[str, object] = {}
     default_engine: str | None = None
+    cache_dir: Path | None = None
     verbose = False
-    server_version = "ZhongwenTtsHelper/1.1"
+    server_version = "ZhongwenTtsHelper/1.2"
 
     # --- helpers -----------------------------------------------------------
     def _cors_headers(self) -> None:
@@ -312,6 +320,36 @@ class TtsHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         if self.verbose:
             super().log_message(fmt, *args)
+
+    # --- audio cache -------------------------------------------------------
+    def _cache_file(self, engine_name: str, voice: str, text: str, speed: float) -> Path | None:
+        if self.cache_dir is None:
+            return None
+        key = f"{engine_name}\0{voice}\0{text}\0{speed:.3f}".encode("utf-8")
+        digest = hashlib.sha256(key).hexdigest()
+        return self.cache_dir / engine_name / voice / f"{digest}.wav"
+
+    def _send_wav(
+        self,
+        wav_bytes: bytes,
+        engine_name: str,
+        voice: str,
+        duration: float,
+        elapsed_ms: float,
+        cached: bool = False,
+    ) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(wav_bytes)))
+        self.send_header("X-TTS-Engine", ENGINE_NAMES[engine_name])
+        self.send_header("X-TTS-Voice", voice)
+        self.send_header("X-TTS-Duration", f"{duration:.2f}")
+        self.send_header("X-TTS-Generation-Ms", f"{elapsed_ms:.0f}")
+        if cached:
+            self.send_header("X-TTS-Cached", "1")
+        self._cors_headers()
+        self.end_headers()
+        self.wfile.write(wav_bytes)
 
     # --- routes ------------------------------------------------------------
     def do_OPTIONS(self) -> None:  # noqa: N802
@@ -397,6 +435,22 @@ class TtsHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"ok": False, "error": "speed must be between 0.5 and 1.5"})
             return
 
+        cache_file = self._cache_file(engine_name, voice, text, speed)
+        if cache_file is not None and cache_file.is_file():
+            try:
+                wav_bytes = cache_file.read_bytes()
+                duration = _wav_duration(wav_bytes)
+                self._send_wav(wav_bytes, engine_name, voice, duration, 0.0, cached=True)
+                print(
+                    f"[{engine_name}] {time.strftime('%H:%M:%S')} {voice} {len(text)} chars "
+                    f"-> {duration:.2f}s audio (cached)",
+                    flush=True,
+                )
+                return
+            except (OSError, EOFError, wave.Error):
+                # Unreadable cache entry: regenerate and overwrite it below.
+                pass
+
         try:
             wav_bytes, duration, elapsed_ms = engine.synthesize(text, voice, speed)
         except Exception as exc:  # pragma: no cover - defensive HTTP boundary
@@ -404,16 +458,18 @@ class TtsHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
-        self.send_response(200)
-        self.send_header("Content-Type", "audio/wav")
-        self.send_header("Content-Length", str(len(wav_bytes)))
-        self.send_header("X-TTS-Engine", ENGINE_NAMES[engine_name])
-        self.send_header("X-TTS-Voice", voice)
-        self.send_header("X-TTS-Duration", f"{duration:.2f}")
-        self.send_header("X-TTS-Generation-Ms", f"{elapsed_ms:.0f}")
-        self._cors_headers()
-        self.end_headers()
-        self.wfile.write(wav_bytes)
+        if cache_file is not None:
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp_file = cache_file.with_name(
+                    f".{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+                )
+                tmp_file.write_bytes(wav_bytes)
+                os.replace(tmp_file, cache_file)
+            except OSError:
+                pass
+
+        self._send_wav(wav_bytes, engine_name, voice, duration, elapsed_ms)
         print(
             f"[{engine_name}] {time.strftime('%H:%M:%S')} {voice} {len(text)} chars "
             f"-> {duration:.2f}s audio in {elapsed_ms:.0f}ms",
@@ -439,6 +495,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="Kokoro model directory")
     parser.add_argument("--qwen-model-dir", default=os.environ.get("ZHONGWEN_TTS_QWEN_MODEL_DIR"),
                         help="Qwen3-TTS model directory")
+    parser.add_argument(
+        "--cache-dir",
+        default=os.environ.get("ZHONGWEN_TTS_CACHE_DIR"),
+        help="persistent audio cache directory (default: <data dir>/cache)",
+    )
+    parser.add_argument("--no-cache", action="store_true", help="disable the persistent audio cache")
     parser.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = parser.parse_args(argv)
 
@@ -451,8 +513,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
 
+    if args.no_cache:
+        cache_dir = None
+        print("Persistent audio cache: disabled", flush=True)
+    else:
+        cache_dir = (
+            Path(args.cache_dir).expanduser()
+            if args.cache_dir
+            else default_data_dir() / "cache"
+        )
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            print(f"Persistent audio cache: {cache_dir}", flush=True)
+        except OSError as exc:
+            print(f"Warning: could not use cache directory {cache_dir}: {exc}", file=sys.stderr)
+            cache_dir = None
+
     TtsHandler.engines = engines
     TtsHandler.default_engine = default_engine
+    TtsHandler.cache_dir = cache_dir
     TtsHandler.verbose = args.verbose
     server = ThreadingHTTPServer((args.host, args.port), TtsHandler)
     available = ", ".join(sorted(engines))

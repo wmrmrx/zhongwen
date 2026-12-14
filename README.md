@@ -65,6 +65,12 @@ neural**, or leave **Auto**, which prefers Qwen3, then Kokoro, then the online v
 installed under `~/.local/share/zhongwen-tts/`; no system packages or root access are needed. The
 helper binds only to `127.0.0.1` and never sends text over the network.
 
+**Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s on Qwen3,
+0.2–0.4 s on Kokoro), then saved to `~/.local/share/zhongwen-tts/cache/<engine>/<voice>/`. Every
+later playback of that word and voice is served from disk in milliseconds, even after restarting
+the helper or Firefox. Pass `--no-cache` to `helper/start.sh` to disable the disk cache, or
+`--cache-dir PATH` to move it.
+
 ### Install this fork in Firefox
 
 No build step is required:
