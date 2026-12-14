@@ -143,14 +143,29 @@
     <div class="form-group mb-4">
         <label for="ttsEngine">Voice engine</label>
         <select id="ttsEngine" name="ttsEngine" class="form-control">
-            <option value="auto">Auto — online voice with offline fallback (recommended)</option>
+            <option value="auto">Auto — local Kokoro, then online, then browser fallback (recommended)</option>
+            <option value="kokoro">Kokoro offline neural — local helper (best offline quality)</option>
             <option value="youdao">Youdao online voice</option>
             <option value="google">Google Translate online voice</option>
-            <option value="browser">Browser / system voice (offline)</option>
+            <option value="browser">Browser / system voice (offline, basic)</option>
         </select>
-        <small class="form-text text-muted">Online voices send only the looked-up word to Youdao or
-            Google Translate. Auto tries Youdao, then Google, and finally falls back to your
-            browser's built-in speech synthesis if no audio can be loaded.</small>
+        <small class="form-text text-muted">Auto uses the local Kokoro helper when it is running,
+            then falls back to Youdao, Google Translate, and finally the browser's built-in voice.
+            Online voices send only the looked-up word to that provider; Kokoro and browser voices
+            never send words over the network. To use Kokoro, run <code>helper/install.sh</code>
+            once and start <code>helper/start.sh</code>.</small>
+    </div>
+
+    <div class="form-group mb-4">
+        <label for="kokoroVoice">Kokoro voice (local helper)</label>
+        <select id="kokoroVoice" name="kokoroVoice" class="form-control">
+            <option value="zf_001">Qinglan 晴岚 — female, clear</option>
+            <option value="zf_073">Ruoxi 若溪 — female, soft</option>
+            <option value="zm_009">Yunzhou 云舟 — male, steady</option>
+            <option value="zm_010">Jingche 景澈 — male, brighter</option>
+        </select>
+        <small class="form-text text-muted">One of 103 voices in Kokoro-82M v1.1-zh. Used only
+            when the Kokoro helper is running.</small>
     </div>
 
     <div class="form-group mb-4">

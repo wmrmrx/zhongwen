@@ -45,6 +45,9 @@ function loadVals() {
 
     const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'no';
     document.querySelector('#ttsAutoPlay').checked = ttsAutoPlay === 'yes';
+
+    const kokoroVoice = localStorage['kokoroVoice'] || 'zf_001';
+    document.querySelector('#kokoroVoice').value = kokoroVoice;
 }
 
 function notifyConfigChanged() {
@@ -127,6 +130,9 @@ window.addEventListener('load', () => {
     document.querySelector('#ttsAutoPlay').addEventListener('change',
         (event) => setBooleanOption('ttsAutoPlay', event.target.checked));
 
+    document.querySelector('#kokoroVoice').addEventListener('change',
+        (event) => setOption('kokoroVoice', event.target.value));
+
     document.querySelector('#ttsTestNormal').addEventListener('click',
         () => previewSpeech(false));
 
@@ -163,8 +169,15 @@ async function previewSpeech(slow) {
             const audio = new Audio(result.audio);
             audio.playbackRate = slow ? 0.65 : 1;
             await audio.play();
-            const voice = result.engine === 'youdao' ? 'Youdao' : 'Google Translate';
-            status.textContent = `Playing with ${voice} online voice${slow ? ' (slow)' : ''}.`;
+            let voice;
+            if (result.engine === 'kokoro') {
+                voice = 'Kokoro offline (local helper)';
+            } else if (result.engine === 'youdao') {
+                voice = 'Youdao online voice';
+            } else {
+                voice = 'Google Translate online voice';
+            }
+            status.textContent = `Playing with ${voice}${slow ? ' (slow)' : ''}.`;
             return;
         } catch (e) {
             // Fall back to the browser voice below.
@@ -187,7 +200,7 @@ async function previewSpeech(slow) {
         }
         utterance.onstart = () => {
             const fallback = engine !== 'browser' && (!result || !result.ok)
-                ? ' (online voice unavailable, using offline fallback)' : '';
+                ? ' (selected engine unavailable, using browser fallback)' : '';
             status.textContent = `Playing with browser voice${voice ? ' — ' + voice.name : ''}${fallback}.`;
         };
         utterance.onerror = event => {

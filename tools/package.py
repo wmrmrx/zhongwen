@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_DIRS = {".git", ".github", "dist", "node_modules", "tools", "__pycache__"}
+EXCLUDED_DIRS = {".git", ".github", "dist", "node_modules", "tools", "helper", "__pycache__"}
 EXCLUDED_FILES = {
     ".eslintrc.json",
     ".gitattributes",

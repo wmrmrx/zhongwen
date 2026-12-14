@@ -11,17 +11,48 @@
 - **Clickable controls:** every word pop-up now has **Pronounce** and **Slow** buttons, so mouse users
   get TTS too.
 - **Voice engines (Options → Text-to-Speech):**
-  - **Auto (default):** tries Youdao's online Mandarin voice, then Google Translate's online voice,
-    then falls back to the browser's built-in speech synthesis.
-  - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline)**.
+  - **Auto (default):** tries the local **Kokoro offline neural helper** first (if it is running),
+    then Youdao's online Mandarin voice, then Google Translate's online voice, then the browser's
+    built-in speech synthesis.
+  - **Kokoro offline neural** — high-quality Mandarin neural TTS that runs entirely on your computer
+    through a small optional helper (see below).
+  - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline, basic)**.
+  - **Kokoro voice** selector with four curated voices (two female, two male).
   - Use **Test pronunciation** in Options to compare engines and speeds.
 - **Optional auto-play:** speak a new word automatically when its pop-up opens (off by default).
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.
 
-Online voices send only the looked-up word to Youdao or Google Translate. Choose **Browser / system
-voice** if you want fully offline playback.
+Online voices send only the looked-up word to Youdao or Google Translate. Choose **Kokoro offline
+neural** (or **Browser / system voice**) if you want no words to leave your computer.
+
+### Optional offline neural voice: Kokoro-82M v1.1-zh
+
+Kokoro-82M v1.1-zh (Apache-2.0) is the practical quality leader for small, CPU-friendly offline
+Chinese TTS: natural prosody, 103 voices, mixed Chinese/English, and roughly real-time on a normal
+CPU. The helper uses the `sherpa-onnx` runtime and exposes a local-only HTTP endpoint
+(`127.0.0.1:8766`) to the extension.
+
+Install once (downloads the model, about 365 MB; set `ZHONGWEN_TTS_QUANT=int8` for a smaller
+150 MB model):
+
+```bash
+cd ~/Projects/zhongwen
+helper/install.sh
+```
+
+Start the helper while you want offline neural speech (keep this terminal open, or run it as a
+service):
+
+```bash
+helper/start.sh
+```
+
+Then open **Options → Text-to-Speech** and pick **Kokoro offline neural** (or leave **Auto**, which
+uses Kokoro automatically whenever the helper is running). Everything is installed under
+`~/.local/share/zhongwen-tts/`; no system packages or root access are needed. The helper binds only
+to `127.0.0.1` and never sends text over the network.
 
 ### Install this fork in Firefox
 
