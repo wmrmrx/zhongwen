@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "name": "Zhongwen TTS: Chinese-English Dictionary",
   "short_name": "Zhongwen TTS",
-  "version": "5.22.0",
+  "version": "5.23.0",
   "author": "Christian Schiller (Zhongwen); TTS fork contributors",
   "homepage_url": "https://github.com/cschiller/zhongwen",
   "description": "Zhongwen Firefox fork with keyboard navigation, hover dictionary, and text-to-speech pronunciation.",

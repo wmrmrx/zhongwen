@@ -85,10 +85,7 @@ let currentSpeechText = null;
 let currentAudio = null;
 let speechRequestId = 0;
 let lastAutoSpoken = null;
-let autoSpeakTimer = null;
 let autoSpeechActive = false;
-// How long the pointer must rest on a word before Auto Pronounce starts.
-const AUTO_SPEAK_DELAY_MS = 550;
 
 // regular expression for zero-width non-joiner U+200C &zwnj;
 let zwnj = /\u200c/g;
@@ -102,7 +99,6 @@ function disableTab() {
     document.removeEventListener('mousemove', onMouseMove);
     document.removeEventListener('keydown', onKeyDown);
 
-    cancelPendingAutoSpeak();
     stopSpeaking();
     lastAutoSpoken = null;
     currentSpeechText = null;
@@ -612,8 +608,7 @@ function processSearchResult(result) {
     const popupHtml = makeHtml(result, config.tonecolors !== 'no');
 
     if (currentSpeechText !== previousSpeechText) {
-        // The pointer moved to a different word: drop stale Auto Pronounce work.
-        cancelPendingAutoSpeak();
+        // The pointer moved to a different word: stop stale Auto Pronounce audio.
         if (autoSpeechActive) {
             stopSpeaking();
         }
@@ -788,7 +783,6 @@ function showPopup(html, elem, x, y, looseWidth) {
 }
 
 function hidePopup() {
-    cancelPendingAutoSpeak();
     if (autoSpeechActive) {
         // Auto Pronounce should stop as soon as the pointer leaves the word.
         stopSpeaking();
@@ -1069,30 +1063,15 @@ function setTtsStatus(text, isError) {
     status.classList.toggle('tts-error', Boolean(isError));
 }
 
-function cancelPendingAutoSpeak() {
-    if (autoSpeakTimer) {
-        clearTimeout(autoSpeakTimer);
-        autoSpeakTimer = null;
-    }
-}
-
 function scheduleAutoSpeak() {
-    cancelPendingAutoSpeak();
-    if (!config || config.ttsAutoPlay !== 'yes' || !currentSpeechText) {
+    if (!config || config.ttsAutoPlay !== 'yes' || !currentSpeechText || !isVisible()) {
         return;
     }
     if (currentSpeechText === lastAutoSpoken) {
         return;
     }
-    const text = currentSpeechText;
-    autoSpeakTimer = setTimeout(() => {
-        autoSpeakTimer = null;
-        if (!config || config.ttsAutoPlay !== 'yes' || currentSpeechText !== text || !isVisible()) {
-            return;
-        }
-        lastAutoSpoken = text;
-        speakCurrent(false, true);
-    }, AUTO_SPEAK_DELAY_MS);
+    lastAutoSpoken = currentSpeechText;
+    speakCurrent(false, true);
 }
 
 function stopSpeaking() {
@@ -1124,7 +1103,6 @@ function speakCurrent(slow, isAuto) {
     const text = currentSpeechText;
     const engine = (config && config.ttsEngine) || 'auto';
 
-    cancelPendingAutoSpeak();
     stopSpeaking();
     autoSpeechActive = Boolean(isAuto);
     const requestId = ++speechRequestId;

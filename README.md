@@ -19,10 +19,9 @@
   - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline, basic)**.
   - **Qwen3 voice** selector with five Chinese voices.
   - Use **Test pronunciation** in Options to compare engines and speeds.
-- **Optional auto-play:** speak a new word automatically after the pointer rests on it for about
-  0.55 s (off by default). Moving to another word, moving away, or hiding the pop-up cancels
-  pending/playing auto-speech, and the helper drops superseded requests instead of processing every
-  hovered word sequentially.
+- **Optional auto-play:** speak each hovered word immediately when its pop-up opens (off by
+  default). Moving to another word or moving away stops the current auto-speech; stale requests are
+  aborted and the helper drops superseded requests, so hovered words don't pile up in a queue.
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.

@@ -303,12 +303,16 @@ class TtsHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self._cors_headers()
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            # The extension aborted this request because the user moved on.
+            pass
 
     def log_message(self, fmt: str, *args) -> None:
         if self.verbose:
@@ -323,18 +327,22 @@ class TtsHandler(BaseHTTPRequestHandler):
         elapsed_ms: float,
         cached: bool = False,
     ) -> None:
-        self.send_response(200)
-        self.send_header("Content-Type", "audio/wav")
-        self.send_header("Content-Length", str(len(wav_bytes)))
-        self.send_header("X-TTS-Engine", ENGINE_NAME)
-        self.send_header("X-TTS-Voice", voice)
-        self.send_header("X-TTS-Duration", f"{duration:.2f}")
-        self.send_header("X-TTS-Generation-Ms", f"{elapsed_ms:.0f}")
-        if cached:
-            self.send_header("X-TTS-Cached", "1")
-        self._cors_headers()
-        self.end_headers()
-        self.wfile.write(wav_bytes)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(wav_bytes)))
+            self.send_header("X-TTS-Engine", ENGINE_NAME)
+            self.send_header("X-TTS-Voice", voice)
+            self.send_header("X-TTS-Duration", f"{duration:.2f}")
+            self.send_header("X-TTS-Generation-Ms", f"{elapsed_ms:.0f}")
+            if cached:
+                self.send_header("X-TTS-Cached", "1")
+            self._cors_headers()
+            self.end_headers()
+            self.wfile.write(wav_bytes)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            # The extension aborted this request because the user moved on.
+            pass
 
     # --- routes ------------------------------------------------------------
     def do_OPTIONS(self) -> None:  # noqa: N802
