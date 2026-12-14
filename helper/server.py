@@ -26,6 +26,7 @@ import threading
 import time
 import traceback
 import wave
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -35,6 +36,7 @@ import numpy as np
 ENGINE_NAME = "qwen3-tts-0.6b-customvoice"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
+DEFAULT_MAX_CACHE_GB = 10.0
 MAX_TEXT_LENGTH = 200
 
 # Qwen3-TTS 0.6B CustomVoice speakers.
@@ -113,6 +115,114 @@ def _encode_wav(samples, sample_rate: int) -> tuple[bytes, float]:
     return buffer.getvalue(), duration
 
 
+def _cache_path(cache_dir: Path, voice: str, text: str) -> Path:
+    key = f"qwen3\0{voice}\0{text}".encode("utf-8")
+    digest = hashlib.sha256(key).hexdigest()
+    return cache_dir / "qwen3" / voice / f"{digest}.wav"
+
+
+class DiskAudioCache:
+    """Persistent LRU cache for generated WAV clips, capped by total bytes."""
+
+    def __init__(self, cache_dir: Path, max_bytes: int):
+        self.cache_dir = cache_dir
+        self.max_bytes = max_bytes  # 0 means unlimited
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[Path, int] = OrderedDict()
+        self.total_bytes = 0
+        self._load()
+
+    def _load(self) -> None:
+        try:
+            files = [p for p in self.cache_dir.rglob("*.wav") if p.is_file()]
+        except OSError:
+            files = []
+        timed = []
+        for path in files:
+            try:
+                stats = path.stat()
+            except OSError:
+                continue
+            timed.append((stats.st_mtime, path, stats.st_size))
+        # Oldest modification time first = least recently used.
+        timed.sort(key=lambda item: item[0])
+        for _, path, size in timed:
+            self._entries[path] = size
+            self.total_bytes += size
+        evicted = self._evict_locked()
+        if evicted[0]:
+            print(
+                f"[cache] evicted {evicted[0]} old clip(s) ({evicted[1] / 1e6:.1f} MB) at startup",
+                flush=True,
+            )
+
+    def _evict_locked(self) -> tuple[int, int]:
+        count = 0
+        freed = 0
+        if not self.max_bytes:
+            return count, freed
+        while self.total_bytes > self.max_bytes and self._entries:
+            path, size = self._entries.popitem(last=False)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.total_bytes -= size
+            count += 1
+            freed += size
+        return count, freed
+
+    def get(self, voice: str, text: str) -> bytes | None:
+        path = _cache_path(self.cache_dir, voice, text)
+        with self._lock:
+            if path not in self._entries:
+                return None
+            try:
+                data = path.read_bytes()
+            except OSError:
+                self.total_bytes -= self._entries.pop(path, 0)
+                return None
+            # Update recency in memory and on disk so LRU survives restarts.
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
+            self._entries.move_to_end(path)
+            old_size = self._entries.get(path, len(data))
+            if old_size != len(data):
+                self.total_bytes += len(data) - old_size
+                self._entries[path] = len(data)
+            return data
+
+    def put(self, voice: str, text: str, data: bytes) -> None:
+        path = _cache_path(self.cache_dir, voice, text)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp_file.write_bytes(data)
+            os.replace(tmp_file, path)
+        except OSError:
+            return
+
+        evicted = (0, 0)
+        with self._lock:
+            if path in self._entries:
+                self.total_bytes -= self._entries.pop(path)
+            self._entries[path] = len(data)
+            self.total_bytes += len(data)
+            evicted = self._evict_locked()
+        if evicted[0]:
+            print(
+                f"[cache] evicted {evicted[0]} least-recently-used clip(s) "
+                f"({evicted[1] / 1e6:.1f} MB) to stay under the cache cap",
+                flush=True,
+            )
+
+    def stats(self) -> tuple[int, int]:
+        with self._lock:
+            return len(self._entries), self.total_bytes
+
+
 class Qwen3Engine:
     """Thread-safe wrapper around Qwen3-TTS 0.6B CustomVoice on CUDA."""
 
@@ -180,9 +290,9 @@ class Qwen3Engine:
 
 class TtsHandler(BaseHTTPRequestHandler):
     engine: Qwen3Engine | None = None
-    cache_dir: Path | None = None
+    cache: DiskAudioCache | None = None
     verbose = False
-    server_version = "ZhongwenTtsHelper/2.0"
+    server_version = "ZhongwenTtsHelper/2.1"
 
     # --- helpers -----------------------------------------------------------
     def _cors_headers(self) -> None:
@@ -205,13 +315,6 @@ class TtsHandler(BaseHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     # --- audio cache -------------------------------------------------------
-    def _cache_file(self, voice: str, text: str) -> Path | None:
-        if self.cache_dir is None:
-            return None
-        key = f"qwen3\0{voice}\0{text}".encode("utf-8")
-        digest = hashlib.sha256(key).hexdigest()
-        return self.cache_dir / "qwen3" / voice / f"{digest}.wav"
-
     def _send_wav(
         self,
         wav_bytes: bytes,
@@ -300,19 +403,19 @@ class TtsHandler(BaseHTTPRequestHandler):
         # including cache hits (which return immediately without using the GPU).
         request_id = engine.new_request_id()
 
-        cache_file = self._cache_file(voice, text)
-        if cache_file is not None and cache_file.is_file():
+        cache = self.cache
+        cached_bytes = cache.get(voice, text) if cache is not None else None
+        if cached_bytes is not None:
             try:
-                wav_bytes = cache_file.read_bytes()
-                duration = _wav_duration(wav_bytes)
-                self._send_wav(wav_bytes, voice, duration, 0.0, cached=True)
+                duration = _wav_duration(cached_bytes)
+                self._send_wav(cached_bytes, voice, duration, 0.0, cached=True)
                 print(
                     f"[qwen3] {time.strftime('%H:%M:%S')} {voice} {len(text)} chars "
                     f"-> {duration:.2f}s audio (cached)",
                     flush=True,
                 )
                 return
-            except (OSError, EOFError, wave.Error):
+            except (EOFError, wave.Error):
                 # Unreadable cache entry: regenerate and overwrite it below.
                 pass
 
@@ -336,16 +439,8 @@ class TtsHandler(BaseHTTPRequestHandler):
             return
 
         wav_bytes, duration, elapsed_ms = result
-        if cache_file is not None:
-            try:
-                cache_file.parent.mkdir(parents=True, exist_ok=True)
-                tmp_file = cache_file.with_name(
-                    f".{cache_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-                )
-                tmp_file.write_bytes(wav_bytes)
-                os.replace(tmp_file, cache_file)
-            except OSError:
-                pass
+        if cache is not None:
+            cache.put(voice, text, wav_bytes)
 
         self._send_wav(wav_bytes, voice, duration, elapsed_ms)
         print(
@@ -366,9 +461,19 @@ def main(argv: list[str] | None = None) -> int:
         default=os.environ.get("ZHONGWEN_TTS_CACHE_DIR"),
         help="persistent audio cache directory (default: <data dir>/cache)",
     )
+    parser.add_argument(
+        "--max-cache-gb",
+        type=float,
+        default=float(os.environ.get("ZHONGWEN_TTS_MAX_CACHE_GB", str(DEFAULT_MAX_CACHE_GB))),
+        help=f"maximum disk cache size in GB, LRU eviction (default: {DEFAULT_MAX_CACHE_GB:g}; 0 = unlimited)",
+    )
     parser.add_argument("--no-cache", action="store_true", help="disable the persistent audio cache")
     parser.add_argument("--verbose", action="store_true", help="log every HTTP request")
     args = parser.parse_args(argv)
+
+    if args.max_cache_gb < 0:
+        print("Error: --max-cache-gb must be 0 or greater", file=sys.stderr)
+        return 2
 
     try:
         model_dir = find_qwen3_model_dir(args.qwen_model_dir)
@@ -388,8 +493,8 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
 
+    cache: DiskAudioCache | None = None
     if args.no_cache:
-        cache_dir = None
         print("Persistent audio cache: disabled", flush=True)
     else:
         cache_dir = (
@@ -397,15 +502,22 @@ def main(argv: list[str] | None = None) -> int:
             if args.cache_dir
             else default_data_dir() / "cache"
         )
+        max_bytes = int(args.max_cache_gb * (1024 ** 3)) if args.max_cache_gb > 0 else 0
         try:
             cache_dir.mkdir(parents=True, exist_ok=True)
-            print(f"Persistent audio cache: {cache_dir}", flush=True)
+            cache = DiskAudioCache(cache_dir, max_bytes)
+            count, used = cache.stats()
+            cap_text = "unlimited" if max_bytes == 0 else f"{args.max_cache_gb:g} GB"
+            print(
+                f"Persistent audio cache: {cache_dir} "
+                f"({count} clips, {used / (1024 ** 3):.3f} GB used, cap {cap_text}, LRU)",
+                flush=True,
+            )
         except OSError as exc:
             print(f"Warning: could not use cache directory {cache_dir}: {exc}", file=sys.stderr)
-            cache_dir = None
 
     TtsHandler.engine = engine
-    TtsHandler.cache_dir = cache_dir
+    TtsHandler.cache = cache
     TtsHandler.verbose = args.verbose
     server = ThreadingHTTPServer((args.host, args.port), TtsHandler)
     print(

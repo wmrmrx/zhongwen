@@ -59,10 +59,14 @@ to `127.0.0.1` and never sends text over the network.
 
 **Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s), then
 saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Every later playback of that word and
-voice is served from disk in milliseconds, even after restarting the helper or Firefox. Pass
-`--no-cache` to `helper/start.sh` to disable the disk cache, or `--cache-dir PATH` to move it.
-If several pronunciation requests arrive while the GPU is busy, only the newest one is allowed to
-run next; older waiting requests return immediately as superseded.
+voice is served from disk in milliseconds, even after restarting the helper or Firefox. The cache is
+capped at **10 GB by default** with LRU eviction: when the cap is exceeded, the least recently used
+clips (by last play time, persisted across restarts) are deleted first. Change the cap with
+`--max-cache-gb N` (for example `helper/start.sh --max-cache-gb 25`; `0` means unlimited), disable
+the cache with `--no-cache`, or move it with `--cache-dir PATH` (or the `ZHONGWEN_TTS_MAX_CACHE_GB`,
+`ZHONGWEN_TTS_CACHE_DIR` environment variables). If several pronunciation requests arrive while the
+GPU is busy, only the newest one is allowed to run next; older waiting requests return immediately
+as superseded.
 
 ### Install this fork in Firefox
 
