@@ -17,6 +17,11 @@
             <kbd>P</kbd> to hear the highlighted word, or <kbd>Shift</kbd> + <kbd>P</kbd> for slow
             playback. You can also use the <b>Pronounce</b>, <b>Slow</b>, and <b>Clear cache</b>
             buttons in the pop-up.</p>
+        <p>You can also select any text on a page, right-click, and choose
+            <b>Pronounce selection with Qwen3</b>. Long selections (up to 1000 characters) are split
+            into sentence/clause chunks of about 60 characters and played in order. That path always
+            synthesizes fresh audio and does not read or write the extension memory cache or the
+            helper disk cache.</p>
         <p>Speech uses the local Qwen3-TTS 1.7B GPU helper only. Install it with
             <code>helper/install.sh</code>, start it with <code>zhongwen-tts</code> (or
             <code>helper/start.sh</code>), and pick a voice in Options (Dylan by default). If the

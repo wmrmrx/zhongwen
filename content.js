@@ -87,6 +87,11 @@ let speechRequestId = 0;
 let lastAutoSpoken = null;
 let autoSpeechActive = false;
 let previousWordScanId = 0;
+let selectionId = null;
+let selectionQueue = [];
+let selectionPlaying = false;
+let selectionUseBackgroundFallback = false;
+let selectionDone = false;
 
 // regular expression for zero-width non-joiner U+200C &zwnj;
 let zwnj = /\u200c/g;
@@ -101,6 +106,7 @@ function disableTab() {
     document.removeEventListener('keydown', onKeyDown);
 
     stopSpeaking();
+    hideSelectionToast();
     lastAutoSpoken = null;
     currentSpeechText = null;
 
@@ -1182,6 +1188,39 @@ function setTtsStatus(text, isError) {
     status.classList.toggle('tts-error', Boolean(isError));
 }
 
+let selectionToastTimer = null;
+
+function hideSelectionToast() {
+    if (selectionToastTimer) {
+        clearTimeout(selectionToastTimer);
+        selectionToastTimer = null;
+    }
+    const toast = document.getElementById('zhongwen-selection-toast');
+    if (toast) {
+        toast.style.display = 'none';
+        toast.textContent = '';
+    }
+}
+
+function showSelectionToast(message) {
+    let toast = document.getElementById('zhongwen-selection-toast');
+    if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'zhongwen-selection-toast';
+        toast.setAttribute('role', 'status');
+        document.documentElement.appendChild(toast);
+    }
+    toast.textContent = message;
+    toast.style.display = 'block';
+    if (selectionToastTimer) {
+        clearTimeout(selectionToastTimer);
+    }
+    selectionToastTimer = setTimeout(() => {
+        toast.style.display = 'none';
+        selectionToastTimer = null;
+    }, 3000);
+}
+
 function scheduleAutoSpeak() {
     if (!config || config.ttsAutoPlay !== 'yes' || !currentSpeechText || !isVisible()) {
         return;
@@ -1221,6 +1260,12 @@ function clearCurrentWordCache() {
 function stopSpeaking() {
     autoSpeechActive = false;
     speechRequestId++;
+    const stoppedSelectionId = selectionId;
+    selectionId = null;
+    selectionQueue = [];
+    selectionPlaying = false;
+    selectionUseBackgroundFallback = false;
+    selectionDone = false;
     if (currentAudio) {
         try {
             currentAudio.pause();
@@ -1229,6 +1274,14 @@ function stopSpeaking() {
         }
         currentAudio.src = '';
         currentAudio = null;
+    }
+    if (stoppedSelectionId !== null) {
+        chrome.runtime.sendMessage({
+            type: 'ttsSelectionStop',
+            selectionId: stoppedSelectionId
+        }, () => {
+            void chrome.runtime.lastError;
+        });
     }
     setTtsStatus('');
 }
@@ -1301,6 +1354,121 @@ function playAudio(audioUrl, slow, requestId) {
     } catch (e) {
         setTtsStatus('Audio playback failed', true);
     }
+}
+
+function failSelection(message) {
+    stopSpeaking();
+    showSelectionToast(message || 'Qwen3 helper unavailable');
+}
+
+function startSelection(request) {
+    // A right-click pronunciation interrupts any popup auto-speech.
+    stopSpeaking();
+    hideSelectionToast();
+    selectionId = request.selectionId;
+    selectionQueue = [];
+    selectionPlaying = false;
+    selectionUseBackgroundFallback = false;
+    selectionDone = false;
+}
+
+function playSelectionInBackground(audioUrl) {
+    const clips = [audioUrl].concat(selectionQueue);
+    selectionQueue = [];
+    selectionPlaying = false;
+    selectionUseBackgroundFallback = true;
+    if (selectionId === null) {
+        return;
+    }
+    chrome.runtime.sendMessage({
+        type: 'ttsSelectionFallback',
+        selectionId: selectionId,
+        clips: clips
+    }, () => {
+        void chrome.runtime.lastError;
+    });
+}
+
+function playNextSelectionChunk() {
+    if (selectionId === null || selectionQueue.length === 0) {
+        selectionPlaying = false;
+        if (selectionId !== null && selectionDone) {
+            selectionId = null;
+            selectionUseBackgroundFallback = false;
+            selectionDone = false;
+        }
+        return;
+    }
+    selectionPlaying = true;
+    const audioUrl = selectionQueue.shift();
+    const requestId = ++speechRequestId;
+    let ignoreAudioEvents = false;
+    try {
+        const audio = new Audio(audioUrl);
+        currentAudio = audio;
+        audio.addEventListener('ended', () => {
+            if (ignoreAudioEvents || requestId !== speechRequestId) {
+                return;
+            }
+            currentAudio = null;
+            playNextSelectionChunk();
+        });
+        audio.addEventListener('error', () => {
+            if (ignoreAudioEvents || requestId !== speechRequestId) {
+                return;
+            }
+            currentAudio = null;
+            failSelection('Audio playback failed');
+        });
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(error => {
+                if (requestId !== speechRequestId) {
+                    return;
+                }
+                currentAudio = null;
+                if (error && error.name === 'NotAllowedError') {
+                    // Tab autoplay policy blocked the page's Audio element.
+                    // Fall back to the extension background page, which is
+                    // allowed to play audio without a page gesture.
+                    ignoreAudioEvents = true;
+                    audio.src = '';
+                    playSelectionInBackground(audioUrl);
+                } else {
+                    failSelection('Audio playback failed');
+                }
+            });
+        }
+    } catch (e) {
+        currentAudio = null;
+        failSelection('Audio playback failed');
+    }
+}
+
+function handleSelectionChunk(request) {
+    if (request.selectionId !== selectionId) {
+        return;
+    }
+    if (!request.audio) {
+        failSelection('Audio playback failed');
+        return;
+    }
+    if (selectionUseBackgroundFallback) {
+        playSelectionInBackground(request.audio);
+        return;
+    }
+    selectionQueue.push(request.audio);
+    if (!selectionPlaying) {
+        playNextSelectionChunk();
+    }
+}
+
+function handleSelectionError(request) {
+    if (request.selectionId !== null && request.selectionId !== undefined &&
+        request.selectionId !== selectionId) {
+        return;
+    }
+    failSelection(request.error || 'Qwen3 helper unavailable');
 }
 
 let tones = {
@@ -1473,6 +1641,25 @@ chrome.runtime.onMessage.addListener(
                 break;
             case 'showHelp':
                 showPopup(miniHelp);
+                break;
+            case 'ttsSelectionStart':
+                startSelection(request);
+                break;
+            case 'ttsSelectionChunk':
+                handleSelectionChunk(request);
+                break;
+            case 'ttsSelectionDone':
+                if (request.selectionId === selectionId) {
+                    selectionDone = true;
+                    if (!selectionUseBackgroundFallback && !selectionPlaying &&
+                        selectionQueue.length === 0) {
+                        selectionId = null;
+                        selectionDone = false;
+                    }
+                }
+                break;
+            case 'ttsSelectionError':
+                handleSelectionError(request);
                 break;
             default:
         }

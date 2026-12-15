@@ -18,6 +18,11 @@
   turned off in Options). Moving to another word or moving away stops the current auto-speech; stale
   requests are aborted and the helper drops superseded requests, so hovered words don't pile up in a
   queue.
+- **Pronounce selected text:** select text on any page and right-click, then choose
+  **Pronounce selection with Qwen3**. Long selections (up to 1000 characters) are split at sentence and
+  clause punctuation or newlines into chunks of about 60 characters, synthesized one after another,
+  and played in sequence. This path always synthesizes fresh audio: it bypasses both the extension's
+  memory cache and the helper's disk cache. Longer selections are rejected with a brief notice.
 - **Per-word cache clearing:** if a generated clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd>
   (or click **Clear cache** in the pop-up) to delete cached audio for the selected word from both the
   extension's memory cache and the helper's disk cache. The next pronounce regenerates it fresh.
@@ -267,7 +272,10 @@ When Zhongwen is enabled, you can right-click on a page to open the browser's
 context menu. There will be a menu item for Zhongwen which you can use to access
 a new tab showing a helpful summary of all the keyboard shortcuts. Another
 menu item can be used for opening the word list as an alternative to the
-<kbd>Alt</kbd> + <kbd>W</kbd> keyboard shortcut.
+<kbd>Alt</kbd> + <kbd>W</kbd> keyboard shortcut. When text is selected, the menu
+also offers **Pronounce selection with Qwen3**, which splits long passages into
+short chunks and synthesizes each one fresh without using either the extension's
+memory cache or the helper's disk cache.
 
 
 ## What Built-In Dictionary Does It Use?

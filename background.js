@@ -59,6 +59,9 @@ let dict;
 const DEFAULT_HELPER_URL = 'http://127.0.0.1:8766';
 const HELPER_TIMEOUT_MS = 30000;
 const TTS_CACHE_LIMIT = 80;
+const MAX_SELECTION_TEXT_LENGTH = 1000;
+const SELECTION_MAX_CHUNK_LENGTH = 60;
+const SELECTION_CHUNK_TIMEOUT_MS = 90000;
 
 let zhongwenOptions = window.zhongwenOptions = {
     css: localStorage['popupcolor'] || 'yellow',
@@ -77,7 +80,12 @@ let zhongwenOptions = window.zhongwenOptions = {
 
 const ttsCache = new Map();
 let ttsRequestSeq = 0;
+let selectionSeq = 0;
 let activeLocalAbort = null;
+let selectionPlaybackId = null;
+let selectionPlaybackTabId = null;
+let selectionAudioQueue = [];
+let selectionAudio = null;
 
 function helperUrl(path) {
     const base = (zhongwenOptions.helperUrl || DEFAULT_HELPER_URL).replace(/\/+$/, '');
@@ -114,19 +122,27 @@ function arrayBufferToBase64(buffer) {
 
 /**
  * Fetch a Qwen3 clip from the local helper, using the in-memory cache when
- * possible. Returns a data URL string, or null on failure.
+ * possible. With noCache the in-memory cache is bypassed and the helper is
+ * asked to skip its persistent disk cache too. Returns a data URL string, or
+ * null on failure.
  */
-async function fetchQwen3Audio(text, externalSignal) {
+async function fetchQwen3Audio(text, externalSignal, noCache, timeoutMs) {
     const voice = zhongwenOptions.qwen3Voice || 'dylan';
     const cacheKey = `qwen3-1.7b:${voice}:${text}`;
-    const cached = ttsCacheGet(cacheKey);
-    if (cached) {
-        return cached;
+    if (!noCache) {
+        const cached = ttsCacheGet(cacheKey);
+        if (cached) {
+            return cached;
+        }
     }
 
-    const url = helperUrl(`/tts?engine=qwen3&text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`);
+    let path = `/tts?engine=qwen3&text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`;
+    if (noCache) {
+        path += '&no_cache=1';
+    }
+    const url = helperUrl(path);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), HELPER_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeoutMs || HELPER_TIMEOUT_MS);
     const abortFromExternal = () => controller.abort();
     if (externalSignal) {
         if (externalSignal.aborted) {
@@ -151,7 +167,9 @@ async function fetchQwen3Audio(text, externalSignal) {
         }
         const mime = contentType.includes('wav') ? 'audio/wav' : 'audio/mpeg';
         const audio = `data:${mime};base64,${arrayBufferToBase64(buffer)}`;
-        ttsCacheSet(cacheKey, audio);
+        if (!noCache) {
+            ttsCacheSet(cacheKey, audio);
+        }
         return audio;
     } catch (e) {
         return null;
@@ -175,6 +193,9 @@ async function synthesizeSpeech(text) {
         return { ok: false };
     }
 
+    // A popup word pronunciation supersedes any selection playback.
+    stopBackgroundSelectionPlayback();
+
     // Latest request wins: abort any in-flight fetch and ignore stale results.
     const seq = ++ttsRequestSeq;
     if (activeLocalAbort) {
@@ -190,6 +211,288 @@ async function synthesizeSpeech(text) {
         return { ok: false };
     }
     return { ok: true, audio, engine: 'qwen3' };
+}
+
+/**
+ * Split selected text into speakable chunks at punctuation and newlines,
+ * packing short clauses up to maxChunkLength characters. Long runs without
+ * punctuation are hard-split so every chunk stays well below the helper's
+ * 200-character per-request limit.
+ */
+function splitSelectionText(text, maxChunkLength = SELECTION_MAX_CHUNK_LENGTH) {
+    const clean = (text || '').replace(/\r\n?/g, '\n').trim();
+    if (!clean) {
+        return [];
+    }
+    const limit = Math.max(1, Math.min(maxChunkLength, 190));
+    const delimiter = /[。！？!?；;，,、]/;
+    const chunks = [];
+
+    for (const rawLine of clean.split('\n')) {
+        const line = rawLine.trim();
+        if (!line) {
+            continue;
+        }
+
+        const fragments = [];
+        let current = '';
+        for (const char of line) {
+            current += char;
+            if (delimiter.test(char)) {
+                if (current.trim()) {
+                    fragments.push(current.trim());
+                }
+                current = '';
+            }
+        }
+        if (current.trim()) {
+            fragments.push(current.trim());
+        }
+
+        const pieces = [];
+        for (const fragment of fragments) {
+            let rest = fragment;
+            while (rest.length > limit) {
+                let cut = limit;
+                const space = rest.lastIndexOf(' ', limit);
+                if (space >= Math.floor(limit / 2)) {
+                    cut = space;
+                }
+                const part = rest.slice(0, cut).trim();
+                if (part) {
+                    pieces.push(part);
+                }
+                rest = rest.slice(cut).trim();
+            }
+            if (rest) {
+                pieces.push(rest);
+            }
+        }
+
+        let chunk = '';
+        for (const piece of pieces) {
+            if (!chunk) {
+                chunk = piece;
+            } else if (chunk.length + piece.length <= limit) {
+                chunk += piece;
+            } else {
+                chunks.push(chunk);
+                chunk = piece;
+            }
+        }
+        if (chunk) {
+            chunks.push(chunk);
+        }
+    }
+    return chunks;
+}
+
+function prepareSelectionChunks(text) {
+    const clean = (text || '').trim();
+    if (!clean) {
+        return { ok: false, error: 'Select some text first.' };
+    }
+    if (clean.length > MAX_SELECTION_TEXT_LENGTH) {
+        return {
+            ok: false,
+            error: `Selection is too long (max ${MAX_SELECTION_TEXT_LENGTH} characters).`
+        };
+    }
+    const chunks = splitSelectionText(clean);
+    if (chunks.length === 0) {
+        return { ok: false, error: 'Selection has no speakable text.' };
+    }
+    return { ok: true, chunks };
+}
+
+function sendSelectionMessage(tabId, message) {
+    if (typeof tabId !== 'number') {
+        return;
+    }
+    chrome.tabs.sendMessage(tabId, message, () => {
+        // Tabs without a content script cannot play the clip.
+        void chrome.runtime.lastError;
+    });
+}
+
+function stopBackgroundSelectionPlayback() {
+    selectionPlaybackId = null;
+    selectionPlaybackTabId = null;
+    selectionAudioQueue = [];
+    if (selectionAudio) {
+        const audio = selectionAudio;
+        selectionAudio = null;
+        try {
+            audio.pause();
+        } catch (e) {
+            // ignore
+        }
+        audio.src = '';
+    }
+}
+
+function failBackgroundSelectionPlayback() {
+    const failedId = selectionPlaybackId;
+    const tabId = selectionPlaybackTabId;
+    stopBackgroundSelectionPlayback();
+    if (failedId !== null) {
+        sendSelectionMessage(tabId, {
+            type: 'ttsSelectionError',
+            selectionId: failedId,
+            error: 'Audio playback failed'
+        });
+    }
+}
+
+function playNextBackgroundSelectionClip() {
+    if (selectionPlaybackId === null || selectionAudioQueue.length === 0) {
+        return;
+    }
+    const audioUrl = selectionAudioQueue.shift();
+    try {
+        const audio = new Audio(audioUrl);
+        selectionAudio = audio;
+        audio.addEventListener('ended', () => {
+            if (selectionAudio !== audio) {
+                return;
+            }
+            selectionAudio = null;
+            playNextBackgroundSelectionClip();
+        });
+        audio.addEventListener('error', () => {
+            if (selectionAudio !== audio) {
+                return;
+            }
+            selectionAudio = null;
+            failBackgroundSelectionPlayback();
+        });
+        const playPromise = audio.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => {
+                if (selectionAudio !== audio) {
+                    return;
+                }
+                selectionAudio = null;
+                failBackgroundSelectionPlayback();
+            });
+        }
+    } catch (e) {
+        selectionAudio = null;
+        failBackgroundSelectionPlayback();
+    }
+}
+
+function queueBackgroundSelectionClips(clips) {
+    if (!Array.isArray(clips)) {
+        return;
+    }
+    let added = false;
+    for (const clip of clips) {
+        if (typeof clip === 'string' && clip.startsWith('data:audio/')) {
+            selectionAudioQueue.push(clip);
+            added = true;
+        }
+    }
+    if (added && !selectionAudio) {
+        playNextBackgroundSelectionClip();
+    }
+}
+
+function getSelectionTabId(tab) {
+    if (tab && typeof tab.id === 'number') {
+        return Promise.resolve(tab.id);
+    }
+    return new Promise(resolve => {
+        chrome.tabs.query({ active: true, currentWindow: true }, tabs => {
+            resolve(tabs && tabs[0] ? tabs[0].id : null);
+        });
+    });
+}
+
+/**
+ * Freshly synthesize right-click selected text chunk by chunk without touching
+ * either the in-memory cache or the helper's disk cache, streaming each clip
+ * to the tab's content script for sequential playback.
+ */
+async function pronounceSelection(text, tab) {
+    const tabId = await getSelectionTabId(tab);
+    const prepared = prepareSelectionChunks(text);
+    if (!prepared.ok) {
+        ++ttsRequestSeq;
+        if (activeLocalAbort) {
+            activeLocalAbort.abort();
+        }
+        stopBackgroundSelectionPlayback();
+        sendSelectionMessage(tabId, {
+            type: 'ttsSelectionError',
+            selectionId: null,
+            error: prepared.error
+        });
+        return { ok: false, error: prepared.error };
+    }
+    if (tabId === null) {
+        return { ok: false, error: 'No active tab to play audio.' };
+    }
+
+    // Latest request wins: abort any in-flight TTS fetch.
+    const seq = ++ttsRequestSeq;
+    if (activeLocalAbort) {
+        activeLocalAbort.abort();
+    }
+    stopBackgroundSelectionPlayback();
+    const selectionId = ++selectionSeq;
+    selectionPlaybackId = selectionId;
+    selectionPlaybackTabId = tabId;
+
+    const total = prepared.chunks.length;
+    sendSelectionMessage(tabId, {
+        type: 'ttsSelectionStart',
+        selectionId,
+        totalChunks: total
+    });
+
+    for (let i = 0; i < total; i++) {
+        if (seq !== ttsRequestSeq) {
+            return { ok: false, superseded: true };
+        }
+        const controller = new AbortController();
+        activeLocalAbort = controller;
+        const audio = await fetchQwen3Audio(
+            prepared.chunks[i],
+            controller.signal,
+            true,
+            SELECTION_CHUNK_TIMEOUT_MS
+        );
+        if (activeLocalAbort === controller) {
+            activeLocalAbort = null;
+        }
+        if (seq !== ttsRequestSeq) {
+            return { ok: false, superseded: true };
+        }
+        if (!audio) {
+            const error = 'Could not synthesize selection (Qwen3 helper unavailable or timed out).';
+            stopBackgroundSelectionPlayback();
+            sendSelectionMessage(tabId, {
+                type: 'ttsSelectionError',
+                selectionId,
+                error
+            });
+            return { ok: false, error };
+        }
+        sendSelectionMessage(tabId, {
+            type: 'ttsSelectionChunk',
+            selectionId,
+            index: i,
+            totalChunks: total,
+            audio
+        });
+    }
+
+    sendSelectionMessage(tabId, {
+        type: 'ttsSelectionDone',
+        selectionId
+    });
+    return { ok: true, chunks: total, uncached: true };
 }
 
 async function clearCachedAudio(text) {
@@ -244,8 +547,11 @@ function broadcastOptions() {
     });
 }
 
-// Exposed for options.html, which runs in a separate extension page.
+// Exposed for options.html and extension pages, which run in separate windows.
 window.zhongwenSynthesizeSpeech = synthesizeSpeech;
+window.zhongwenSplitSelection = splitSelectionText;
+window.zhongwenPrepareSelection = prepareSelectionChunks;
+window.zhongwenPronounceSelection = pronounceSelection;
 window.zhongwenBroadcastOptions = broadcastOptions;
 
 function activateExtension(tabId, showHelp) {
@@ -279,6 +585,15 @@ function activateExtension(tabId, showHelp) {
         'text': 'On'
     });
 
+    chrome.contextMenus.create(
+        {
+            title: 'Pronounce selection with Qwen3',
+            contexts: ['selection'],
+            onclick: function (info, tab) {
+                pronounceSelection(info.selectionText, tab);
+            }
+        }
+    );
     chrome.contextMenus.create(
         {
             title: 'Open Word List',
@@ -508,6 +823,26 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
             });
             return true;
         }
+
+        case 'ttsSelectionFallback': {
+            if (request.selectionId !== null &&
+                request.selectionId === selectionPlaybackId &&
+                sender && sender.tab && sender.tab.id === selectionPlaybackTabId) {
+                queueBackgroundSelectionClips(request.clips);
+            }
+        }
+            break;
+
+        case 'ttsSelectionStop': {
+            if (request.selectionId !== null && request.selectionId === selectionPlaybackId) {
+                ++ttsRequestSeq;
+                if (activeLocalAbort) {
+                    activeLocalAbort.abort();
+                }
+                stopBackgroundSelectionPlayback();
+            }
+        }
+            break;
 
         case 'clearCache': {
             clearCachedAudio(request.text).then(result => {

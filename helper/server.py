@@ -10,6 +10,7 @@ Usage:
 Endpoints:
     GET  /health
     GET  /tts?text=你好&engine=qwen3&voice=dylan
+    GET  /tts?text=你好&engine=qwen3&voice=dylan&no_cache=1
     POST /cache/clear?text=你好
 """
 
@@ -169,9 +170,12 @@ class TtsHandler(BaseHTTPRequestHandler):
             )
             return
 
+        no_cache = (query.get("no_cache") or [""])[0].strip().lower() in ("1", "true", "yes")
+
         # Every valid request supersedes older requests waiting for the GPU.
         request_id = engine.new_request_id()
-        cache = self.cache
+        # no_cache requests bypass both reads and writes of the persistent cache.
+        cache = None if no_cache else self.cache
         cached_bytes = cache.get(voice, text) if cache is not None else None
         if cached_bytes is not None:
             try:
