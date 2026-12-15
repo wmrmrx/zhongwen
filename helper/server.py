@@ -305,8 +305,8 @@ class Qwen3Engine:
                 if (
                     duration >= 0.15
                     and duration <= max_duration
-                    and peak >= 0.02
-                    and rms >= 0.002
+                    and peak >= 0.05
+                    and rms >= 0.012
                 ):
                     wav_bytes, _ = _encode_wav(samples, sample_rate)
                     elapsed_ms = (time.perf_counter() - started) * 1000.0
