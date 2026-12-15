@@ -86,8 +86,9 @@ python3 tools/package.py
 ### Quick usage
 
 1. Click the Zhongwen toolbar icon to turn it on.
-2. Hover a Chinese word and use <kbd>N</kbd> for the next word, <kbd>M</kbd> for the next character,
-   or <kbd>B</kbd> for the previous character.
+2. Hover a Chinese word and navigate vim-style: <kbd>J</kbd>/<kbd>K</kbd> for next/previous word,
+   <kbd>L</kbd>/<kbd>H</kbd> for next/previous character. The original <kbd>N</kbd>/<kbd>M</kbd>/<kbd>B</kbd>
+   keys still work too.
 3. Press <kbd>P</kbd> to pronounce the highlighted word, or <kbd>Shift</kbd> + <kbd>P</kbd> to hear it
    slowly. Press <kbd>Esc</kbd> to dismiss the pop-up and stop playback.
 
@@ -217,11 +218,13 @@ the words with the mouse, you can use Zhongwen's built-in keyboard navigation
 support: You can move from character to character or from word to word by
 pressing keys on your keyboard:
 
-- Pressing <kbd>N</kbd> on the keyboard takes you to the next word.
-- Pressing <kbd>B</kbd> takes you back one character.
-- Pressing <kbd>M</kbd> moves to the next character. (This is different from 
-  pressing <kbd>N</kbd> if you're currently over a word that consists of two or 
-  more characters.)
+- Pressing <kbd>J</kbd> (or <kbd>N</kbd>) takes you to the next word.
+- Pressing <kbd>K</kbd> jumps back to the previous word (TTS fork addition;
+  crosses spaces and punctuation to find the preceding word).
+- Pressing <kbd>L</kbd> (or <kbd>M</kbd>) moves to the next character. (This is
+  different from pressing <kbd>J</kbd> if you're currently over a word that
+  consists of two or more characters.)
+- Pressing <kbd>H</kbd> (or <kbd>B</kbd>) takes you back one character.
 - Pressing <kbd>P</kbd> pronounces the current word using text-to-speech.
   Press <kbd>Shift</kbd> + <kbd>P</kbd> to hear it slowly. (TTS fork addition.)
 - Sometimes the pop-up window is hiding the text you're looking at. You can move

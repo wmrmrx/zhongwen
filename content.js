@@ -86,6 +86,7 @@ let currentAudio = null;
 let speechRequestId = 0;
 let lastAutoSpoken = null;
 let autoSpeechActive = false;
+let previousWordScanId = 0;
 
 // regular expression for zero-width non-joiner U+200C &zwnj;
 let zwnj = /\u200c/g;
@@ -149,21 +150,31 @@ function onKeyDown(keyDown) {
             copyToClipboard(getTextForClipboard());
             break;
 
-        case 66: // 'b'
-        {
-            let offset = selStartDelta;
-            for (let i = 0; i < 10; i++) {
-                selStartDelta = --offset;
-                let ret = triggerSearch();
-                if (ret === 0) {
-                    break;
-                } else if (ret === 2) {
-                    savedRangeNode = findPreviousTextNode(savedRangeNode.parentNode, savedRangeNode);
-                    savedRangeOffset = 0;
-                    offset = savedRangeNode.data.length;
+        case 72: // 'h' (vim: previous character)
+        case 66: // 'b' (previous character)
+            if (keyDown.altKey) {
+                break;
+            }
+            {
+                let offset = selStartDelta;
+                for (let i = 0; i < 10; i++) {
+                    selStartDelta = --offset;
+                    let ret = triggerSearch();
+                    if (ret === 0) {
+                        break;
+                    } else if (ret === 2) {
+                        savedRangeNode = findPreviousTextNode(savedRangeNode.parentNode, savedRangeNode);
+                        savedRangeOffset = 0;
+                        offset = savedRangeNode.data.length;
+                    }
                 }
             }
-        }
+            break;
+
+        case 75: // 'k' (vim: previous word)
+            if (!keyDown.altKey) {
+                goToPreviousWord();
+            }
             break;
 
         case 71: // 'g'
@@ -181,10 +192,18 @@ function onKeyDown(keyDown) {
             }
             break;
 
-        case 77: // 'm'
+        case 76: // 'l' (vim: next character)
+        case 77: // 'm' (next character)
+            if (keyDown.altKey) {
+                break;
+            }
             selStartIncrement = 1;
         // falls through
-        case 78: // 'n'
+        case 74: // 'j' (vim: next word)
+        case 78: // 'n' (next word)
+            if (keyDown.altKey) {
+                break;
+            }
             for (let i = 0; i < 10; i++) {
                 selStartDelta += selStartIncrement;
                 let ret = triggerSearch();
@@ -509,6 +528,121 @@ function onMouseMove(mouseMove) {
         clearHighlight();
         hidePopup();
     }
+}
+
+function isChineseCode(u) {
+    return !isNaN(u) && (
+        u === 0x25CB ||
+        (0x3400 <= u && u <= 0x9FFF) ||
+        (0xF900 <= u && u <= 0xFAFF) ||
+        (0xFF21 <= u && u <= 0xFF3A) ||
+        (0xFF41 <= u && u <= 0xFF5A) ||
+        (0xD800 <= u && u <= 0xDFFF)
+    );
+}
+
+// Returns Chinese characters immediately before (node, offset), nearest first.
+// Spaces/punctuation directly before the current word are skipped so that k
+// still finds the previous word across a separator.
+function collectPrecedingChineseChars(node, offset, maxChars) {
+    const chars = [];
+    let curNode = node;
+    let curOffset = offset - 1;
+    let scanned = 0;
+
+    while (chars.length < maxChars && scanned < 60 && curNode) {
+        if (curOffset < 0) {
+            const prevNode = findPreviousTextNode(curNode.parentNode, curNode);
+            if (!prevNode) {
+                break;
+            }
+            curNode = prevNode;
+            curOffset = curNode.data.length - 1;
+            continue;
+        }
+
+        const code = curNode.data.charCodeAt(curOffset);
+        scanned++;
+        if (code === 0x200c) {
+            // Ignore zero-width non-joiner characters.
+            curOffset--;
+            continue;
+        }
+        if (isChineseCode(code)) {
+            chars.push({ node: curNode, offset: curOffset });
+            curOffset--;
+        } else if (chars.length === 0) {
+            curOffset--;
+        } else {
+            break;
+        }
+    }
+    return chars;
+}
+
+function lookupAtPosition(node, offset) {
+    return new Promise(resolve => {
+        const endList = [];
+        const originalText = getText(node, offset, endList, 30);
+        const text = originalText.replace(zwnj, '');
+        if (!text) {
+            resolve(null);
+            return;
+        }
+        try {
+            chrome.runtime.sendMessage({
+                type: 'search',
+                text: text,
+                originalText: originalText
+            }, response => {
+                if (chrome.runtime.lastError) {
+                    resolve(null);
+                } else {
+                    resolve(response || null);
+                }
+            });
+        } catch (e) {
+            resolve(null);
+        }
+    });
+}
+
+// Vim-style k: jump to the start of the word before the current one.
+async function goToPreviousWord() {
+    if (!savedRangeNode || savedRangeNode.nodeType !== Node.TEXT_NODE) {
+        return;
+    }
+    const startNode = savedRangeNode;
+    const startOffset = savedSelStartOffset;
+    const scanId = ++previousWordScanId;
+    const chars = collectPrecedingChineseChars(startNode, startOffset, 12);
+    if (chars.length === 0) {
+        return;
+    }
+
+    let best = null;
+    let bestLen = 0;
+    await Promise.all(chars.map((item, index) => lookupAtPosition(item.node, item.offset).then(result => {
+        if (result && result.matchLen === index + 1 && result.matchLen > bestLen) {
+            bestLen = result.matchLen;
+            best = item;
+        }
+    })));
+
+    // Abort if anything moved on while the lookups were in flight.
+    if (scanId !== previousWordScanId || !isVisible()) {
+        return;
+    }
+    if (savedRangeNode !== startNode || savedSelStartOffset !== startOffset) {
+        return;
+    }
+
+    const target = best || chars[0];
+    savedRangeNode = target.node;
+    savedRangeOffset = target.offset;
+    selStartDelta = 0;
+    selStartIncrement = 0;
+    triggerSearch();
 }
 
 function triggerSearch() {
@@ -1330,9 +1464,10 @@ let miniHelp = `
     <span style="font-weight: bold;">Zhongwen Chinese-English Dictionary</span><br><br>
     <p>Keyboard shortcuts:<p>
     <table style="margin: 10px;" cellspacing=5 cellpadding=5>
-    <tr><td><b>n&nbsp;:</b></td><td>&nbsp;Next word</td></tr>
-    <tr><td><b>b&nbsp;:</b></td><td>&nbsp;Previous character</td></tr>
-    <tr><td><b>m&nbsp;:</b></td><td>&nbsp;Next character</td></tr>
+    <tr><td><b>j / n&nbsp;:</b></td><td>&nbsp;Next word</td></tr>
+    <tr><td><b>k&nbsp;:</b></td><td>&nbsp;Previous word</td></tr>
+    <tr><td><b>l / m&nbsp;:</b></td><td>&nbsp;Next character</td></tr>
+    <tr><td><b>h / b&nbsp;:</b></td><td>&nbsp;Previous character</td></tr>
     <tr><td><b>p&nbsp;:</b></td><td>&nbsp;Pronounce word (text-to-speech)</td></tr>
     <tr><td><b>Shift p&nbsp;:</b></td><td>&nbsp;Pronounce word slowly</td></tr>
     <tr><td><b>&nbsp;</b></td><td>&nbsp;</td></tr>
