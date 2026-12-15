@@ -1225,6 +1225,11 @@ function scheduleAutoSpeak() {
     if (!config || config.ttsAutoPlay !== 'yes' || !currentSpeechText || !isVisible()) {
         return;
     }
+    if (selectionId !== null) {
+        // Right-click selection TTS has priority over hover pronunciation.
+        lastAutoSpoken = currentSpeechText;
+        return;
+    }
     if (currentSpeechText === lastAutoSpoken) {
         return;
     }
@@ -1290,6 +1295,10 @@ function speakCurrent(slow, isAuto) {
     if (!currentSpeechText) {
         return;
     }
+    if (selectionId !== null) {
+        // Do not let popup/hover P override an active right-click selection TTS.
+        return;
+    }
     const text = currentSpeechText;
 
     stopSpeaking();
@@ -1302,6 +1311,9 @@ function speakCurrent(slow, isAuto) {
         text: text
     }, response => {
         if (requestId !== speechRequestId) {
+            return;
+        }
+        if (response && response.busy) {
             return;
         }
         if (chrome.runtime.lastError || !response || !response.ok || !response.audio) {
@@ -1389,13 +1401,28 @@ function playSelectionInBackground(audioUrl) {
     });
 }
 
+function finishSelectionPlayback() {
+    const finishedId = selectionId;
+    selectionId = null;
+    selectionQueue = [];
+    selectionPlaying = false;
+    selectionUseBackgroundFallback = false;
+    selectionDone = false;
+    if (finishedId !== null) {
+        chrome.runtime.sendMessage({
+            type: 'ttsSelectionEnded',
+            selectionId: finishedId
+        }, () => {
+            void chrome.runtime.lastError;
+        });
+    }
+}
+
 function playNextSelectionChunk() {
     if (selectionId === null || selectionQueue.length === 0) {
         selectionPlaying = false;
-        if (selectionId !== null && selectionDone) {
-            selectionId = null;
-            selectionUseBackgroundFallback = false;
-            selectionDone = false;
+        if (selectionId !== null && selectionDone && !selectionUseBackgroundFallback) {
+            finishSelectionPlayback();
         }
         return;
     }
@@ -1653,9 +1680,19 @@ chrome.runtime.onMessage.addListener(
                     selectionDone = true;
                     if (!selectionUseBackgroundFallback && !selectionPlaying &&
                         selectionQueue.length === 0) {
-                        selectionId = null;
-                        selectionDone = false;
+                        finishSelectionPlayback();
                     }
+                }
+                break;
+            case 'ttsSelectionPlaybackDone':
+                if (request.selectionId === selectionId) {
+                    // Background fallback finished playing; background already
+                    // cleared its own selection state.
+                    selectionId = null;
+                    selectionQueue = [];
+                    selectionPlaying = false;
+                    selectionUseBackgroundFallback = false;
+                    selectionDone = false;
                 }
                 break;
             case 'ttsSelectionError':

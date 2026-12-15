@@ -23,6 +23,8 @@
   clause punctuation or newlines into chunks of about 60 characters, synthesized one after another,
   and played in sequence. This path always synthesizes fresh audio: it bypasses both the extension's
   memory cache and the helper's disk cache. Longer selections are rejected with a brief notice.
+  Selection pronunciation has priority over hover/Auto Pronounce: hover pop-ups still work, but
+  they won't interrupt selection playback (press <kbd>Esc</kbd> to cancel it early).
 - **Per-word cache clearing:** if a generated clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd>
   (or click **Clear cache** in the pop-up) to delete cached audio for the selected word from both the
   extension's memory cache and the helper's disk cache. The next pronounce regenerates it fresh.

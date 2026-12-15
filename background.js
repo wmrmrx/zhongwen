@@ -86,6 +86,8 @@ let selectionPlaybackId = null;
 let selectionPlaybackTabId = null;
 let selectionAudioQueue = [];
 let selectionAudio = null;
+let selectionGenerationComplete = false;
+let selectionUsingBackgroundPlayback = false;
 
 function helperUrl(path) {
     const base = (zhongwenOptions.helperUrl || DEFAULT_HELPER_URL).replace(/\/+$/, '');
@@ -193,8 +195,11 @@ async function synthesizeSpeech(text) {
         return { ok: false };
     }
 
-    // A popup word pronunciation supersedes any selection playback.
-    stopBackgroundSelectionPlayback();
+    // Right-click selection TTS has priority: ignore hover/popup pronunciation
+    // requests while a selection is being synthesized or played.
+    if (selectionPlaybackId !== null) {
+        return { ok: false, busy: true };
+    }
 
     // Latest request wins: abort any in-flight fetch and ignore stale results.
     const seq = ++ttsRequestSeq;
@@ -318,6 +323,8 @@ function sendSelectionMessage(tabId, message) {
 function stopBackgroundSelectionPlayback() {
     selectionPlaybackId = null;
     selectionPlaybackTabId = null;
+    selectionGenerationComplete = false;
+    selectionUsingBackgroundPlayback = false;
     selectionAudioQueue = [];
     if (selectionAudio) {
         const audio = selectionAudio;
@@ -345,7 +352,19 @@ function failBackgroundSelectionPlayback() {
 }
 
 function playNextBackgroundSelectionClip() {
-    if (selectionPlaybackId === null || selectionAudioQueue.length === 0) {
+    if (selectionPlaybackId === null) {
+        return;
+    }
+    if (selectionAudioQueue.length === 0) {
+        if (selectionGenerationComplete && selectionUsingBackgroundPlayback && !selectionAudio) {
+            const finishedId = selectionPlaybackId;
+            const tabId = selectionPlaybackTabId;
+            stopBackgroundSelectionPlayback();
+            sendSelectionMessage(tabId, {
+                type: 'ttsSelectionPlaybackDone',
+                selectionId: finishedId
+            });
+        }
         return;
     }
     const audioUrl = selectionAudioQueue.shift();
@@ -386,14 +405,12 @@ function queueBackgroundSelectionClips(clips) {
     if (!Array.isArray(clips)) {
         return;
     }
-    let added = false;
     for (const clip of clips) {
         if (typeof clip === 'string' && clip.startsWith('data:audio/')) {
             selectionAudioQueue.push(clip);
-            added = true;
         }
     }
-    if (added && !selectionAudio) {
+    if (!selectionAudio) {
         playNextBackgroundSelectionClip();
     }
 }
@@ -443,6 +460,8 @@ async function pronounceSelection(text, tab) {
     const selectionId = ++selectionSeq;
     selectionPlaybackId = selectionId;
     selectionPlaybackTabId = tabId;
+    selectionGenerationComplete = false;
+    selectionUsingBackgroundPlayback = false;
 
     const total = prepared.chunks.length;
     sendSelectionMessage(tabId, {
@@ -492,6 +511,7 @@ async function pronounceSelection(text, tab) {
         type: 'ttsSelectionDone',
         selectionId
     });
+    selectionGenerationComplete = true;
     return { ok: true, chunks: total, uncached: true };
 }
 
@@ -828,7 +848,15 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
             if (request.selectionId !== null &&
                 request.selectionId === selectionPlaybackId &&
                 sender && sender.tab && sender.tab.id === selectionPlaybackTabId) {
+                selectionUsingBackgroundPlayback = true;
                 queueBackgroundSelectionClips(request.clips);
+            }
+        }
+            break;
+
+        case 'ttsSelectionEnded': {
+            if (request.selectionId !== null && request.selectionId === selectionPlaybackId) {
+                stopBackgroundSelectionPlayback();
             }
         }
             break;
