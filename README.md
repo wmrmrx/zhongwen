@@ -27,7 +27,8 @@
   they won't interrupt selection playback (press <kbd>Esc</kbd> to cancel it early).
 - **Per-word cache clearing:** if a generated clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd>
   (or click **Clear cache** in the pop-up) to delete cached audio for the selected word from both the
-  extension's memory cache and the helper's disk cache. The next pronounce regenerates it fresh.
+  extension's memory cache and the helper's disk cache. It then immediately regenerates and plays a
+  fresh clip for that word.
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.

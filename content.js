@@ -1256,8 +1256,12 @@ function clearCurrentWordCache() {
         }
         if (response.helperRemoved === null) {
             setTtsStatus(`Cleared memory cache for ${text} (helper offline)`, true);
-        } else {
-            setTtsStatus(`Cleared cache for ${text}`);
+            return;
+        }
+        setTtsStatus(`Cleared cache for ${text}`);
+        // Regenerate and play a fresh clip immediately for the same word.
+        if (currentSpeechText === text && isVisible()) {
+            speakCurrent(false, false);
         }
     });
 }
