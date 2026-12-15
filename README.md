@@ -57,7 +57,9 @@ Then open **Options → Text-to-Speech** and pick **Qwen3-TTS 0.6B offline neura
 to `127.0.0.1` and never sends text over the network.
 
 **Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s), then
-saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Every later playback of that word and
+saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Generated clips are validated before
+caching: near-silent or runaway-long outputs are retried and never written to the cache. If all
+retries fail, the helper returns an error and the extension falls back to the next voice engine. Every later playback of that word and
 voice is served from disk in milliseconds, even after restarting the helper or Firefox. The cache is
 capped at **10 GB by default** with LRU eviction: when the cap is exceeded, the least recently used
 clips (by last play time, persisted across restarts) are deleted first. Change the cap with

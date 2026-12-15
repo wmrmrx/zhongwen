@@ -263,29 +263,69 @@ class Qwen3Engine:
             return self._request_counter
 
     def synthesize(self, text: str, voice: str, request_id: int | None = None):
-        """Synthesize, or return None if a newer request superseded this one."""
+        """Synthesize, or return None if a newer request superseded this one.
+
+        Qwen3-TTS sampling occasionally produces a near-silent clip or a
+        runaway-long clip for short words. Those must never be cached or
+        played, so validate the waveform and retry before giving up.
+        """
         voice_info = QWEN3_VOICES.get(voice) or QWEN3_VOICES[QWEN3_DEFAULT_VOICE]
         started = time.perf_counter()
-        with self.lock:
-            # Requests queue behind the one generation currently running. Once
-            # this request gets its turn, skip it if the user has moved on to a
-            # newer word, so stale words never pile up on the GPU.
-            if request_id is not None and request_id != self._latest_request_id:
-                return None
-            wavs, sample_rate = self.model.generate_custom_voice(
-                text=text,
-                language="Chinese",
-                speaker=voice_info["speaker"],
-            )
-            try:
-                self.torch.cuda.synchronize()
-            except Exception:
-                pass
-        elapsed_ms = (time.perf_counter() - started) * 1000.0
-        if not wavs:
-            raise RuntimeError("Qwen3-TTS returned empty audio")
-        wav_bytes, duration = _encode_wav(wavs[0], int(sample_rate or self.sample_rate))
-        return wav_bytes, duration, elapsed_ms
+        max_attempts = 3
+        max_duration = max(5.0, len(text) * 2.0 + 2.0)
+        last_problem = "no audio produced"
+
+        for attempt in range(1, max_attempts + 1):
+            with self.lock:
+                # Requests queue behind the one generation currently running. Once
+                # this request gets its turn, skip it if the user has moved on to a
+                # newer word, so stale words never pile up on the GPU.
+                if request_id is not None and request_id != self._latest_request_id:
+                    return None
+                wavs, sample_rate = self.model.generate_custom_voice(
+                    text=text,
+                    language="Chinese",
+                    speaker=voice_info["speaker"],
+                )
+                try:
+                    self.torch.cuda.synchronize()
+                except Exception:
+                    pass
+
+            if wavs:
+                sample_rate = int(sample_rate or self.sample_rate)
+                samples = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
+                duration = samples.size / float(sample_rate)
+                if samples.size:
+                    peak = float(np.max(np.abs(samples)))
+                    rms = float(np.sqrt(np.mean(samples * samples)))
+                else:
+                    peak = 0.0
+                    rms = 0.0
+                if (
+                    duration >= 0.15
+                    and duration <= max_duration
+                    and peak >= 0.02
+                    and rms >= 0.002
+                ):
+                    wav_bytes, _ = _encode_wav(samples, sample_rate)
+                    elapsed_ms = (time.perf_counter() - started) * 1000.0
+                    return wav_bytes, duration, elapsed_ms
+                last_problem = (
+                    f"invalid audio (duration {duration:.2f}s, peak {peak:.3f}, rms {rms:.4f})"
+                )
+            else:
+                last_problem = "empty audio"
+
+            if attempt < max_attempts:
+                print(
+                    f"[qwen3] {last_problem}; retrying ({attempt}/{max_attempts})",
+                    flush=True,
+                )
+
+        if request_id is not None and request_id != self._latest_request_id:
+            return None
+        raise RuntimeError(f"Qwen3-TTS failed to produce valid audio: {last_problem}")
 
 
 class TtsHandler(BaseHTTPRequestHandler):
