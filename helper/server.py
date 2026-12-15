@@ -222,6 +222,22 @@ class DiskAudioCache:
         with self._lock:
             return len(self._entries), self.total_bytes
 
+    def remove_text(self, text: str) -> int:
+        """Remove cached clips for this word across every voice."""
+        removed = 0
+        with self._lock:
+            for voice in QWEN3_VOICES:
+                path = _cache_path(self.cache_dir, voice, text)
+                if path in self._entries:
+                    self.total_bytes -= self._entries.pop(path)
+                try:
+                    if path.exists():
+                        path.unlink()
+                        removed += 1
+                except OSError:
+                    pass
+        return removed
+
 
 class Qwen3Engine:
     """Thread-safe wrapper around Qwen3-TTS 0.6B CustomVoice on CUDA."""
@@ -337,7 +353,7 @@ class TtsHandler(BaseHTTPRequestHandler):
     # --- helpers -----------------------------------------------------------
     def _cors_headers(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Cache-Control", "no-store")
 
@@ -399,6 +415,26 @@ class TtsHandler(BaseHTTPRequestHandler):
             self._handle_tts(parse_qs(parsed.query))
         else:
             self._send_json(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        if parsed.path != "/cache/clear":
+            self._send_json(404, {"ok": False, "error": "not found"})
+            return
+        query = parse_qs(parsed.query)
+        text = (query.get("text") or [""])[0].strip()
+        if not text:
+            self._send_json(400, {"ok": False, "error": "missing text"})
+            return
+        if len(text) > MAX_TEXT_LENGTH:
+            self._send_json(400, {"ok": False, "error": f"text too long (max {MAX_TEXT_LENGTH})"})
+            return
+        removed = self.cache.remove_text(text) if self.cache is not None else 0
+        self._send_json(200, {"ok": True, "text": text, "removed": removed})
+        print(
+            f"[cache] {time.strftime('%H:%M:%S')} cleared {removed} clip(s) for {text}",
+            flush=True,
+        )
 
     def _handle_health(self) -> None:
         engine = self.engine

@@ -258,6 +258,40 @@ async function synthesizeSpeech(text, engine, voice) {
     return { ok: false, fallback: true };
 }
 
+function clearCachedAudio(text) {
+    const clean = (text || '').trim();
+    if (!clean) {
+        return Promise.resolve({ ok: false, error: 'empty text' });
+    }
+
+    // Drop every in-memory entry for this word (Qwen3 per voice, Youdao, Google).
+    let memoryRemoved = 0;
+    const suffix = `:${clean}`;
+    for (const key of Array.from(ttsCache.keys())) {
+        if (key.endsWith(suffix)) {
+            ttsCache.delete(key);
+            memoryRemoved++;
+        }
+    }
+
+    const baseUrl = (zhongwenOptions.helperUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
+    const url = `${baseUrl}/cache/clear?text=${encodeURIComponent(clean)}`;
+    return fetch(url, { method: 'POST', credentials: 'omit' })
+        .then(response => (response.ok ? response.json() : null))
+        .then(result => ({
+            ok: true,
+            text: clean,
+            memoryRemoved: memoryRemoved,
+            helperRemoved: result && typeof result.removed === 'number' ? result.removed : null
+        }))
+        .catch(() => ({
+            ok: true,
+            text: clean,
+            memoryRemoved: memoryRemoved,
+            helperRemoved: null
+        }));
+}
+
 function broadcastOptions() {
     chrome.windows.getAll({ populate: true }, windows => {
         for (const window of windows) {
@@ -535,6 +569,15 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
 
         case 'tts': {
             synthesizeSpeech(request.text, request.engine).then(result => {
+                if (typeof callback === 'function') {
+                    callback(result);
+                }
+            });
+            return true;
+        }
+
+        case 'clearCache': {
+            clearCachedAudio(request.text).then(result => {
                 if (typeof callback === 'function') {
                     callback(result);
                 }

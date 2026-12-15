@@ -22,6 +22,9 @@
 - **Optional auto-play:** speak each hovered word immediately when its pop-up opens (off by
   default). Moving to another word or moving away stops the current auto-speech; stale requests are
   aborted and the helper drops superseded requests, so hovered words don't pile up in a queue.
+- **Per-word cache clearing:** if a generated clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd>
+  (or click **Clear cache** in the pop-up) to delete cached audio for the selected word from both the
+  extension's memory cache and the helper's disk cache. The next pronounce regenerates it fresh.
 - **Live option updates:** changing TTS or pop-up options applies to open tabs immediately.
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.
@@ -93,6 +96,8 @@ python3 tools/package.py
    keys still work too.
 3. Press <kbd>P</kbd> to pronounce the highlighted word, or <kbd>Shift</kbd> + <kbd>P</kbd> to hear it
    slowly. Press <kbd>Esc</kbd> to dismiss the pop-up and stop playback.
+4. If a clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd> (or click **Clear cache**) to remove
+   the cached audio for that word; the next playback regenerates it.
 
 ---
 

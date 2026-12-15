@@ -147,7 +147,11 @@ function onKeyDown(keyDown) {
             break;
 
         case 67: // 'c'
-            copyToClipboard(getTextForClipboard());
+            if (keyDown.shiftKey) {
+                clearCurrentWordCache();
+            } else {
+                copyToClipboard(getTextForClipboard());
+            }
             break;
 
         case 72: // 'h' (vim: previous character)
@@ -805,9 +809,17 @@ function showPopup(html, elem, x, y, looseWidth) {
         popup = document.createElement('div');
         popup.setAttribute('id', 'zhongwen-window');
         popup.addEventListener('click', event => {
-            const target = event.target && event.target.closest
-                ? event.target.closest('[data-zhongwen-tts]')
-                : null;
+            if (!event.target || !event.target.closest) {
+                return;
+            }
+            const clearTarget = event.target.closest('[data-zhongwen-clear-cache]');
+            if (clearTarget) {
+                event.preventDefault();
+                event.stopPropagation();
+                clearCurrentWordCache();
+                return;
+            }
+            const target = event.target.closest('[data-zhongwen-tts]');
             if (!target) {
                 return;
             }
@@ -1163,6 +1175,8 @@ function makeTtsBar() {
         + '<span>Pronounce</span><kbd>P</kbd></button>'
         + '<button type="button" class="tts-btn" data-zhongwen-tts="slow" title="Pronounce slowly (Shift+P)">'
         + '<span>Slow</span><kbd>&#8679;P</kbd></button>'
+        + '<button type="button" class="tts-btn" data-zhongwen-clear-cache="1" title="Clear cached audio for this word (Shift+C)">'
+        + '<span>Clear cache</span><kbd>&#8679;C</kbd></button>'
         + '<span class="tts-status" aria-live="polite"></span>'
         + '</div>';
 }
@@ -1206,6 +1220,31 @@ function scheduleAutoSpeak() {
     }
     lastAutoSpoken = currentSpeechText;
     speakCurrent(false, true);
+}
+
+function clearCurrentWordCache() {
+    const text = currentSpeechText;
+    if (!text) {
+        return;
+    }
+    stopSpeaking();
+    // Keep Auto Pronounce from immediately replaying while the pointer stays here.
+    lastAutoSpoken = text;
+    setTtsStatus('Clearing cache\u2026');
+    chrome.runtime.sendMessage({
+        type: 'clearCache',
+        text: text
+    }, response => {
+        if (chrome.runtime.lastError || !response || !response.ok) {
+            setTtsStatus('Could not clear cache', true);
+            return;
+        }
+        if (response.helperRemoved === null) {
+            setTtsStatus(`Cleared memory cache for ${text} (helper offline)`, true);
+        } else {
+            setTtsStatus(`Cleared cache for ${text}`);
+        }
+    });
 }
 
 function stopSpeaking() {
@@ -1476,6 +1515,7 @@ let miniHelp = `
     <tr><td><b>x&nbsp;:</b></td><td>&nbsp;Move pop-up location up</td></tr>
     <tr><td><b>&nbsp;</b></td><td>&nbsp;</td></tr>
     <tr><td><b>c&nbsp;:</b></td><td>&nbsp;Copy translation to clipboard</td></tr>
+    <tr><td><b>Shift c&nbsp;:</b></td><td>&nbsp;Clear cached audio for the current word</td></tr>
     <tr><td><b>&nbsp;</b></td><td>&nbsp;</td></tr>
     <tr><td><b>r&nbsp;:</b></td><td>&nbsp;Remember word by adding it to the built-in word list</td></tr>
     <tr><td><b>&nbsp;</b></td><td>&nbsp;</td></tr>
