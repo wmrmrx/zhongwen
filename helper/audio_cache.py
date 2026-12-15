@@ -9,12 +9,13 @@ from collections import OrderedDict
 from pathlib import Path
 
 DEFAULT_MAX_CACHE_GB = 10.0
+CACHE_NAMESPACE = "qwen3-1.7b"
 
 
 def cache_path(cache_dir: Path, voice: str, text: str) -> Path:
-    key = f"qwen3\0{voice}\0{text}".encode("utf-8")
+    key = f"{CACHE_NAMESPACE}\0{voice}\0{text}".encode("utf-8")
     digest = hashlib.sha256(key).hexdigest()
-    return cache_dir / "qwen3" / voice / f"{digest}.wav"
+    return cache_dir / CACHE_NAMESPACE / voice / f"{digest}.wav"
 
 
 class DiskAudioCache:

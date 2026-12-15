@@ -1,4 +1,4 @@
-"""Qwen3-TTS 0.6B CustomVoice engine wrapper for the local helper."""
+"""Qwen3-TTS 1.7B CustomVoice engine wrapper for the local helper."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ from pathlib import Path
 
 import numpy as np
 
-ENGINE_NAME = "qwen3-tts-0.6b-customvoice"
+ENGINE_NAME = "qwen3-tts-1.7b-customvoice"
 MAX_TEXT_LENGTH = 200
 
-# Qwen3-TTS 0.6B CustomVoice speakers.
+# Qwen3-TTS 1.7B CustomVoice speakers.
 QWEN3_VOICES = {
     "vivian": {"speaker": "Vivian", "label": "Vivian — bright young female (Chinese)"},
     "serena": {"speaker": "Serena", "label": "Serena — warm, gentle female (Chinese)"},
@@ -57,9 +57,9 @@ def find_qwen3_model_dir(explicit: str | None) -> Path:
     data_dir = default_data_dir()
     local = Path(__file__).resolve().parent / "models"
     candidates = [
-        data_dir / "qwen3" / "Qwen3-TTS-12Hz-0.6B-CustomVoice",
+        data_dir / "qwen3" / "Qwen3-TTS-12Hz-1.7B-CustomVoice",
         data_dir / "qwen3",
-        local / "qwen3" / "Qwen3-TTS-12Hz-0.6B-CustomVoice",
+        local / "qwen3" / "Qwen3-TTS-12Hz-1.7B-CustomVoice",
     ]
     for candidate in candidates:
         if _has_qwen3_model(candidate):
@@ -110,7 +110,7 @@ def _encode_wav(samples: np.ndarray, sample_rate: int) -> bytes:
 
 
 class Qwen3Engine:
-    """Thread-safe wrapper around Qwen3-TTS 0.6B CustomVoice on CUDA."""
+    """Thread-safe wrapper around Qwen3-TTS 1.7B CustomVoice on CUDA."""
 
     def __init__(self, model_dir: Path):
         self.model_dir = model_dir
@@ -159,6 +159,9 @@ class Qwen3Engine:
         started = time.perf_counter()
         max_attempts = 4
         max_duration = max(2.0, len(text) * 1.0 + 1.0)
+        # Talker produces one codec frame per token at 12.5 Hz; cap tokens so a
+        # runaway generation can't stall the GPU for tens of seconds.
+        max_tokens = min(512, max(40, 24 + len(text) * 20))
         last_problem = "no audio produced"
 
         for attempt in range(1, max_attempts + 1):
@@ -171,6 +174,7 @@ class Qwen3Engine:
                     text=text,
                     language="Chinese",
                     speaker=voice_info["speaker"],
+                    max_new_tokens=max_tokens,
                 )
                 try:
                     self.torch.cuda.synchronize()

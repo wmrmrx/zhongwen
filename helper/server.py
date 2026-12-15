@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Local offline Mandarin TTS helper for Zhongwen TTS.
 
-Serves Qwen3-TTS 0.6B CustomVoice on an NVIDIA GPU through a small HTTP server
+Serves Qwen3-TTS 1.7B CustomVoice on an NVIDIA GPU through a small HTTP server
 bound only to 127.0.0.1. Generated audio is cached persistently on disk.
 
 Usage:
@@ -218,7 +218,7 @@ class TtsHandler(BaseHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local offline Qwen3-TTS helper for Zhongwen TTS")
+    parser = argparse.ArgumentParser(description="Local offline Qwen3-TTS 1.7B helper for Zhongwen TTS")
     parser.add_argument("--host", default=DEFAULT_HOST, help="bind address (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=int(os.environ.get("ZHONGWEN_TTS_PORT", DEFAULT_PORT)))
     parser.add_argument(
@@ -251,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Loading Qwen3-TTS 0.6B from {model_dir} ...", flush=True)
+    print(f"Loading Qwen3-TTS 1.7B from {model_dir} ...", flush=True)
     started = time.time()
     try:
         engine = Qwen3Engine(model_dir)
@@ -259,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: could not load Qwen3-TTS engine: {exc}", file=sys.stderr)
         return 1
     print(
-        f"Qwen3-TTS ready in {time.time() - started:.1f}s | {engine.device} | CUDA bf16",
+        f"Qwen3-TTS 1.7B ready in {time.time() - started:.1f}s | {engine.device} | CUDA bf16",
         flush=True,
     )
 

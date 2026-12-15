@@ -158,7 +158,7 @@ async function previewSpeech(slow) {
         const audio = new Audio(result.audio);
         audio.playbackRate = slow ? 0.65 : 1;
         await audio.play();
-        status.textContent = `Playing with Qwen3-TTS 0.6B offline (local GPU helper)${slow ? ' (slow)' : ''}.`;
+        status.textContent = `Playing with Qwen3-TTS 1.7B offline (local GPU helper)${slow ? ' (slow)' : ''}.`;
     } catch (e) {
         status.textContent = 'Could not play audio: ' + (e && e.message ? e.message : 'playback failed');
     }

@@ -10,7 +10,7 @@
   for slow playback.
 - **Clickable controls:** every word pop-up now has **Pronounce** and **Slow** buttons, so mouse users
   get TTS too.
-- **Qwen3-TTS voice only:** all speech comes from **Qwen3-TTS 0.6B CustomVoice** through the local
+- **Qwen3-TTS voice only:** all speech comes from **Qwen3-TTS 1.7B CustomVoice** through the local
   GPU helper (no online TTS, no browser voice fallback). Options has a five-voice selector (default:
   **Dylan**) and **Test pronunciation** buttons. If the helper is not running, the pop-up reports
   `Qwen3 helper unavailable` instead of playing anything.
@@ -27,12 +27,11 @@
 
 No words are sent over the network: speech is synthesized locally by Qwen3-TTS on your GPU.
 
-### Offline voice: Qwen3-TTS 0.6B (NVIDIA GPU)
+### Offline voice: Qwen3-TTS 1.7B (NVIDIA GPU)
 
-The local helper serves Qwen3-TTS 12Hz 0.6B CustomVoice (Apache-2.0), a 2026 open-weight model
-with very natural Mandarin, on `127.0.0.1:8766`. It runs in BF16 on an NVIDIA GPU using about
-**2.2 GB VRAM** (tested on an RTX 4060 Laptop 8 GB at roughly 1.2–1.8 s per word with SDPA). The
-model download is about 2.4 GB.
+The local helper serves Qwen3-TTS 12Hz 1.7B CustomVoice (Apache-2.0), a 2026 open-weight model
+with natural, more stable Mandarin, on `127.0.0.1:8766`. It runs in BF16 on an NVIDIA GPU using
+about **3.9 GB VRAM** (tested on an RTX 4060 Laptop 8 GB). The model download is about 4.3 GB.
 
 Install once (requires an NVIDIA GPU):
 
@@ -54,7 +53,7 @@ Everything is installed under `~/.local/share/zhongwen-tts/`; no system packages
 needed. The helper binds only to `127.0.0.1` and never sends text over the network.
 
 **Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s), then
-saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Leading and trailing silence is trimmed
+saved to `~/.local/share/zhongwen-tts/cache/qwen3-1.7b/<voice>/`. Leading and trailing silence is trimmed
 from each clip before playback/caching, so short words don't sit in silence before speaking.
 Generated clips are validated before caching: near-silent, sluggish/runaway-long outputs are retried
 and never written to the cache. If all retries fail, the helper returns an error and the pop-up

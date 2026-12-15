@@ -118,7 +118,7 @@ function arrayBufferToBase64(buffer) {
  */
 async function fetchQwen3Audio(text, externalSignal) {
     const voice = zhongwenOptions.qwen3Voice || 'dylan';
-    const cacheKey = `qwen3:${voice}:${text}`;
+    const cacheKey = `qwen3-1.7b:${voice}:${text}`;
     const cached = ttsCacheGet(cacheKey);
     if (cached) {
         return cached;

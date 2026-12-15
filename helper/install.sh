@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Install the local Qwen3-TTS 0.6B GPU helper for Zhongwen TTS.
+# Install the local Qwen3-TTS 1.7B GPU helper for Zhongwen TTS.
 #
-# Requires an NVIDIA GPU with CUDA-capable PyTorch (~2.2 GB VRAM for 0.6B bf16).
+# Requires an NVIDIA GPU with CUDA-capable PyTorch (~3.9 GB VRAM for 1.7B bf16).
 # Installs into ${XDG_DATA_HOME:-$HOME/.local/share}/zhongwen-tts/.
 #
 # Usage:
@@ -11,9 +11,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA_DIR="${ZHONGWEN_TTS_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/zhongwen-tts}"
 VENV_DIR="${ZHONGWEN_TTS_VENV:-$DATA_DIR/venv}"
-QWEN_REPO="Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+QWEN_REPO="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 QWEN_DIR="$DATA_DIR/qwen3"
-MODEL_DIR="$QWEN_DIR/Qwen3-TTS-12Hz-0.6B-CustomVoice"
+MODEL_DIR="$QWEN_DIR/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 
 for cmd in python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -40,7 +40,7 @@ echo "Installing qwen-tts + PyTorch CUDA dependencies (large download, please wa
 "$VENV_DIR/bin/python" -m pip install --disable-pip-version-check --quiet --upgrade qwen-tts numpy
 
 if [ ! -f "$MODEL_DIR/model.safetensors" ] || [ ! -d "$MODEL_DIR/speech_tokenizer" ]; then
-    echo "Downloading $QWEN_REPO (about 2.4 GB) ..."
+    echo "Downloading $QWEN_REPO (about 4.3 GB) ..."
     mkdir -p "$QWEN_DIR"
     QWEN_REPO="$QWEN_REPO" MODEL_DIR="$MODEL_DIR" "$VENV_DIR/bin/python" - <<'PY'
 import os
@@ -63,6 +63,6 @@ else:
 PY
 
 echo
-echo "Installed Qwen3-TTS offline helper."
+echo "Installed Qwen3-TTS 1.7B offline helper."
 echo "Start it with:"
 echo "  $SCRIPT_DIR/start.sh   (or the 'zhongwen-tts' bash alias)"
