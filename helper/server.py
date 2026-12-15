@@ -99,6 +99,28 @@ def _wav_duration(wav_bytes: bytes) -> float:
         return wav.getnframes() / float(frame_rate)
 
 
+def _trim_silence(samples: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Trim leading/trailing silence while keeping a short natural padding."""
+    if samples.size == 0:
+        return samples
+    frame_len = max(1, int(sample_rate * 0.01))
+    frame_count = samples.size // frame_len
+    if frame_count == 0:
+        return samples
+    frames = samples[:frame_count * frame_len].reshape(frame_count, frame_len)
+    frame_rms = np.sqrt(np.mean(frames * frames, axis=1))
+    peak = float(np.max(np.abs(samples)))
+    threshold = max(0.002, peak * 0.01)
+    active = np.where(frame_rms >= threshold)[0]
+    if active.size == 0:
+        return samples
+    lead_pad = int(sample_rate * 0.05)
+    tail_pad = int(sample_rate * 0.08)
+    start = max(0, int(active[0]) * frame_len - lead_pad)
+    end = min(samples.size, (int(active[-1]) + 1) * frame_len + tail_pad)
+    return samples[start:end]
+
+
 def _encode_wav(samples, sample_rate: int) -> tuple[bytes, float]:
     samples = np.asarray(samples, dtype=np.float32).reshape(-1)
     if samples.size == 0:
@@ -287,8 +309,10 @@ class Qwen3Engine:
         """
         voice_info = QWEN3_VOICES.get(voice) or QWEN3_VOICES[QWEN3_DEFAULT_VOICE]
         started = time.perf_counter()
-        max_attempts = 3
-        max_duration = max(5.0, len(text) * 2.0 + 2.0)
+        max_attempts = 4
+        # Validation happens after leading/trailing silence is trimmed, so this
+        # caps actual speech length rather than padding around it.
+        max_duration = max(2.0, len(text) * 1.0 + 1.0)
         last_problem = "no audio produced"
 
         for attempt in range(1, max_attempts + 1):
@@ -311,6 +335,7 @@ class Qwen3Engine:
             if wavs:
                 sample_rate = int(sample_rate or self.sample_rate)
                 samples = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
+                samples = _trim_silence(samples, sample_rate)
                 duration = samples.size / float(sample_rate)
                 if samples.size:
                     peak = float(np.max(np.abs(samples)))
@@ -319,7 +344,7 @@ class Qwen3Engine:
                     peak = 0.0
                     rms = 0.0
                 if (
-                    duration >= 0.15
+                    duration >= 0.12
                     and duration <= max_duration
                     and peak >= 0.05
                     and rms >= 0.012
