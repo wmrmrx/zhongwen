@@ -668,18 +668,9 @@ function triggerSearch() {
         return 2;
     }
 
-    let u = rangeNode.data.charCodeAt(selStartOffset);
+    const u = rangeNode.data.charCodeAt(selStartOffset);
 
-    let isChineseCharacter = !isNaN(u) && (
-        u === 0x25CB ||
-        (0x3400 <= u && u <= 0x9FFF) ||
-        (0xF900 <= u && u <= 0xFAFF) ||
-        (0xFF21 <= u && u <= 0xFF3A) ||
-        (0xFF41 <= u && u <= 0xFF5A) ||
-        (0xD800 <= u && u <= 0xDFFF)
-    );
-
-    if (!isChineseCharacter) {
+    if (!isChineseCode(u)) {
         clearHighlight();
         hidePopup();
         return 3;
@@ -1181,26 +1172,6 @@ function makeTtsBar() {
         + '</div>';
 }
 
-function pickChineseVoice(voices) {
-    if (!voices || !voices.length) {
-        return null;
-    }
-    const chinese = voices.filter(voice => {
-        const lang = (voice.lang || '').toLowerCase().replace('_', '-');
-        const name = (voice.name || '').toLowerCase();
-        return lang === 'zh'
-            || lang.startsWith('zh-')
-            || lang.startsWith('cmn')
-            || /chinese|mandarin|中文|普通话/.test(name);
-    });
-    if (!chinese.length) {
-        return null;
-    }
-    return chinese.find(voice => /^zh-(cn|sg)/i.test((voice.lang || '').replace('_', '-')))
-        || chinese.find(voice => /^cmn/i.test(voice.lang || ''))
-        || chinese[0];
-}
-
 function setTtsStatus(text, isError) {
     const popup = document.getElementById('zhongwen-window');
     const status = popup ? popup.querySelector('.tts-status') : null;
@@ -1259,13 +1230,6 @@ function stopSpeaking() {
         currentAudio.src = '';
         currentAudio = null;
     }
-    if (window.speechSynthesis) {
-        try {
-            window.speechSynthesis.cancel();
-        } catch (e) {
-            // ignore
-        }
-    }
     setTtsStatus('');
 }
 
@@ -1274,35 +1238,28 @@ function speakCurrent(slow, isAuto) {
         return;
     }
     const text = currentSpeechText;
-    const engine = (config && config.ttsEngine) || 'auto';
 
     stopSpeaking();
     autoSpeechActive = Boolean(isAuto);
     const requestId = ++speechRequestId;
 
-    if (engine === 'browser') {
-        speakWithBrowser(text, slow, requestId);
-        return;
-    }
-
     setTtsStatus('Loading audio\u2026');
     chrome.runtime.sendMessage({
         type: 'tts',
-        text: text,
-        engine: engine
+        text: text
     }, response => {
         if (requestId !== speechRequestId) {
             return;
         }
         if (chrome.runtime.lastError || !response || !response.ok || !response.audio) {
-            speakWithBrowser(text, slow, requestId);
+            setTtsStatus('Qwen3 helper unavailable', true);
             return;
         }
-        playOnlineAudio(text, response.audio, slow, requestId);
+        playAudio(response.audio, slow, requestId);
     });
 }
 
-function playOnlineAudio(text, audioUrl, slow, requestId) {
+function playAudio(audioUrl, slow, requestId) {
     try {
         const audio = new Audio(audioUrl);
         audio.playbackRate = slow ? 0.65 : 1;
@@ -1323,7 +1280,7 @@ function playOnlineAudio(text, audioUrl, slow, requestId) {
         audio.addEventListener('error', () => {
             if (requestId === speechRequestId) {
                 currentAudio = null;
-                speakWithBrowser(text, slow, requestId);
+                setTtsStatus('Audio playback failed', true);
             }
         });
         setTtsStatus(slow ? 'Playing slowly\u2026' : 'Playing\u2026');
@@ -1337,55 +1294,12 @@ function playOnlineAudio(text, audioUrl, slow, requestId) {
                 if (error && error.name === 'NotAllowedError') {
                     setTtsStatus('Press P to listen', true);
                 } else {
-                    speakWithBrowser(text, slow, requestId);
+                    setTtsStatus('Audio playback failed', true);
                 }
             });
         }
     } catch (e) {
-        speakWithBrowser(text, slow, requestId);
-    }
-}
-
-function speakWithBrowser(text, slow, requestId) {
-    if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
-        setTtsStatus('Speech is not supported here', true);
-        return;
-    }
-    try {
-        const synth = window.speechSynthesis;
-        synth.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'zh-CN';
-        utterance.rate = slow ? 0.6 : 0.95;
-        utterance.pitch = 1;
-        const voice = pickChineseVoice(synth.getVoices());
-        if (voice) {
-            utterance.voice = voice;
-        }
-        utterance.onstart = () => {
-            if (requestId === speechRequestId) {
-                setTtsStatus('Speaking\u2026');
-            }
-        };
-        utterance.onend = () => {
-            if (requestId === speechRequestId) {
-                autoSpeechActive = false;
-                setTtsStatus('');
-            }
-        };
-        utterance.onerror = event => {
-            if (requestId !== speechRequestId) {
-                return;
-            }
-            if (event.error === 'canceled' || event.error === 'interrupted') {
-                return;
-            }
-            setTtsStatus('Voice unavailable', true);
-        };
-        setTtsStatus('Speaking\u2026');
-        synth.speak(utterance);
-    } catch (e) {
-        setTtsStatus('Voice unavailable', true);
+        setTtsStatus('Audio playback failed', true);
     }
 }
 

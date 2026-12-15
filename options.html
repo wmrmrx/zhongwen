@@ -136,37 +136,22 @@
 
     <h2 class="mb-3">Text-to-Speech (TTS)</h2>
 
-    <p>Press <kbd>P</kbd> while a pop-up is open to hear the word, or <kbd>Shift</kbd> + <kbd>P</kbd>
-        to hear it slowly. You can also click the <b>Pronounce</b> and <b>Slow</b> buttons in the
-        pop-up window.</p>
+    <p>Speech uses <b>Qwen3-TTS 0.6B CustomVoice</b> through the local helper on your NVIDIA GPU;
+        no words leave your computer and no other TTS engine is used. Press <kbd>P</kbd> while a
+        pop-up is open to hear the word, or <kbd>Shift</kbd> + <kbd>P</kbd> to hear it slowly. You can
+        also click the <b>Pronounce</b>, <b>Slow</b>, and <b>Clear cache</b> buttons in the pop-up.</p>
 
     <div class="form-group mb-4">
-        <label for="ttsEngine">Voice engine</label>
-        <select id="ttsEngine" name="ttsEngine" class="form-control">
-            <option value="auto">Auto — Qwen3, then online, then browser fallback (recommended)</option>
-            <option value="qwen3">Qwen3-TTS 0.6B offline neural — local helper (NVIDIA GPU)</option>
-            <option value="youdao">Youdao online voice</option>
-            <option value="google">Google Translate online voice</option>
-            <option value="browser">Browser / system voice (offline, basic)</option>
-        </select>
-        <small class="form-text text-muted">Auto prefers the local Qwen3-TTS GPU engine, then falls
-            back to Youdao, Google Translate, and finally the browser's built-in voice. Online voices
-            send only the looked-up word to that provider; Qwen3-TTS and browser voices never send
-            words over the network. To use Qwen3-TTS, run <code>helper/install.sh</code> once and
-            start the helper with <code>zhongwen-tts</code> (or <code>helper/start.sh</code>).</small>
-    </div>
-
-    <div class="form-group mb-4">
-        <label for="qwen3Voice">Qwen3-TTS voice (local GPU helper)</label>
+        <label for="qwen3Voice">Qwen3-TTS voice</label>
         <select id="qwen3Voice" name="qwen3Voice" class="form-control">
             <option value="vivian">Vivian — bright young female (Chinese)</option>
             <option value="serena">Serena — warm, gentle female (Chinese)</option>
             <option value="uncle_fu">Uncle Fu — seasoned, mellow male (Chinese)</option>
-            <option value="dylan">Dylan — youthful Beijing male (Chinese)</option>
+            <option value="dylan" selected>Dylan — youthful Beijing male (Chinese)</option>
             <option value="eric">Eric — lively Chengdu male (Chinese)</option>
         </select>
-        <small class="form-text text-muted">Used by the Qwen3-TTS 0.6B engine. Qwen3-TTS needs an
-            NVIDIA GPU (~2.2 GB VRAM) and is installed by <code>helper/install.sh</code>.</small>
+        <small class="form-text text-muted">Installed by <code>helper/install.sh</code>; start the
+            helper with <code>zhongwen-tts</code> (or <code>helper/start.sh</code>).</small>
     </div>
 
     <div class="form-group mb-4">
@@ -186,8 +171,8 @@
             <button type="button" class="btn btn-outline-secondary btn-sm" id="ttsTestSlow">Hear
                 你好 slowly</button>
         </div>
-        <small id="ttsTestStatus" class="form-text text-muted">Uses the voice engine selected
-            above.</small>
+        <small id="ttsTestStatus" class="form-text text-muted">Uses the voice selected above through
+            the local Qwen3 helper.</small>
     </div>
 
     <h2 class="mb-3">Other Options</h2>

@@ -40,17 +40,10 @@ function loadVals() {
     const skritterTLD = localStorage['skritterTLD'] || 'com';
     document.querySelector(`input[name="skritterTLD"][value="${skritterTLD}"]`).checked = true;
 
-    let ttsEngine = localStorage['ttsEngine'] || 'auto';
-    if (ttsEngine === 'kokoro') {
-        // Migrate the removed CPU engine option to Auto.
-        ttsEngine = 'auto';
-    }
-    document.querySelector('#ttsEngine').value = ttsEngine;
-
     const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'no';
     document.querySelector('#ttsAutoPlay').checked = ttsAutoPlay === 'yes';
 
-    const qwen3Voice = localStorage['qwen3Voice'] || 'vivian';
+    const qwen3Voice = localStorage['qwen3Voice'] || 'dylan';
     document.querySelector('#qwen3Voice').value = qwen3Voice;
 }
 
@@ -128,9 +121,6 @@ window.addEventListener('load', () => {
             () => setOption('skritterTLD', input.getAttribute('value')));
     });
 
-    document.querySelector('#ttsEngine').addEventListener('change',
-        (event) => setOption('ttsEngine', event.target.value));
-
     document.querySelector('#ttsAutoPlay').addEventListener('change',
         (event) => setBooleanOption('ttsAutoPlay', event.target.checked));
 
@@ -144,78 +134,33 @@ window.addEventListener('load', () => {
         () => previewSpeech(true));
 });
 
-function pickChineseVoice(voices) {
-    return voices.find(voice => /^zh[-_](cn|sg)/i.test(voice.lang || ''))
-        || voices.find(voice => /^cmn/i.test(voice.lang || ''))
-        || voices.find(voice => /^zh\b/i.test(voice.lang || ''))
-        || voices.find(voice => /chinese|mandarin/i.test(voice.name || ''))
-        || null;
-}
-
 async function previewSpeech(slow) {
     const status = document.querySelector('#ttsTestStatus');
-    const engine = document.querySelector('#ttsEngine').value;
     const text = '你好';
     status.textContent = 'Loading\u2026';
 
     let result = null;
     const bg = chrome.extension.getBackgroundPage();
-    if (engine !== 'browser' && bg && bg.zhongwenSynthesizeSpeech) {
+    if (bg && bg.zhongwenSynthesizeSpeech) {
         try {
-            result = await bg.zhongwenSynthesizeSpeech(text, engine);
+            result = await bg.zhongwenSynthesizeSpeech(text);
         } catch (e) {
             result = null;
         }
     }
 
-    if (result && result.ok && result.audio) {
-        try {
-            const audio = new Audio(result.audio);
-            audio.playbackRate = slow ? 0.65 : 1;
-            await audio.play();
-            let voice;
-            if (result.engine === 'qwen3') {
-                voice = 'Qwen3-TTS 0.6B offline (local GPU helper)';
-            } else if (result.engine === 'youdao') {
-                voice = 'Youdao online voice';
-            } else {
-                voice = 'Google Translate online voice';
-            }
-            status.textContent = `Playing with ${voice}${slow ? ' (slow)' : ''}.`;
-            return;
-        } catch (e) {
-            // Fall back to the browser voice below.
-        }
-    }
-
-    if (!window.speechSynthesis) {
-        status.textContent = 'Audio playback is not available in this browser.';
+    if (!result || !result.ok || !result.audio) {
+        status.textContent = 'Qwen3 helper unavailable. Start it with: zhongwen-tts';
         return;
     }
 
     try {
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = 'zh-CN';
-        utterance.rate = slow ? 0.6 : 0.95;
-        const voice = pickChineseVoice(window.speechSynthesis.getVoices());
-        if (voice) {
-            utterance.voice = voice;
-        }
-        utterance.onstart = () => {
-            const fallback = engine !== 'browser' && (!result || !result.ok)
-                ? ' (selected engine unavailable, using browser fallback)' : '';
-            status.textContent = `Playing with browser voice${voice ? ' — ' + voice.name : ''}${fallback}.`;
-        };
-        utterance.onerror = event => {
-            if (event.error !== 'canceled' && event.error !== 'interrupted') {
-                status.textContent = 'Browser voice unavailable: ' + event.error;
-            }
-        };
-        status.textContent = 'Trying browser voice\u2026';
-        window.speechSynthesis.speak(utterance);
+        const audio = new Audio(result.audio);
+        audio.playbackRate = slow ? 0.65 : 1;
+        await audio.play();
+        status.textContent = `Playing with Qwen3-TTS 0.6B offline (local GPU helper)${slow ? ' (slow)' : ''}.`;
     } catch (e) {
-        status.textContent = 'Voice unavailable.';
+        status.textContent = 'Could not play audio: ' + (e && e.message ? e.message : 'playback failed');
     }
 }
 

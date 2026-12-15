@@ -56,6 +56,10 @@ let tabIDs = {};
 
 let dict;
 
+const DEFAULT_HELPER_URL = 'http://127.0.0.1:8766';
+const HELPER_TIMEOUT_MS = 30000;
+const TTS_CACHE_LIMIT = 80;
+
 let zhongwenOptions = window.zhongwenOptions = {
     css: localStorage['popupcolor'] || 'yellow',
     tonecolors: localStorage['tonecolors'] || 'yes',
@@ -66,20 +70,19 @@ let zhongwenOptions = window.zhongwenOptions = {
     vocab: localStorage['vocab'] || 'yes',
     simpTrad: localStorage['simpTrad'] || 'classic',
     toneColorScheme: localStorage['toneColorScheme'] || 'standard',
-    ttsEngine: localStorage['ttsEngine'] === 'kokoro'
-        ? 'auto'
-        : (localStorage['ttsEngine'] || 'auto'),
     ttsAutoPlay: localStorage['ttsAutoPlay'] || 'no',
-    qwen3Voice: localStorage['qwen3Voice'] || 'vivian',
-    helperUrl: localStorage['helperUrl'] || localStorage['kokoroUrl'] || 'http://127.0.0.1:8766'
+    qwen3Voice: localStorage['qwen3Voice'] || 'dylan',
+    helperUrl: localStorage['helperUrl'] || DEFAULT_HELPER_URL
 };
 
-const TTS_TIMEOUT_MS = 6000;
-const LOCAL_TTS_TIMEOUT_MS = 30000;
-const TTS_CACHE_LIMIT = 80;
 const ttsCache = new Map();
 let ttsRequestSeq = 0;
 let activeLocalAbort = null;
+
+function helperUrl(path) {
+    const base = (zhongwenOptions.helperUrl || DEFAULT_HELPER_URL).replace(/\/+$/, '');
+    return `${base}${path}`;
+}
 
 function ttsCacheGet(key) {
     if (!ttsCache.has(key)) {
@@ -99,17 +102,6 @@ function ttsCacheSet(key, value) {
     }
 }
 
-function ttsUrl(engine, text) {
-    const encoded = encodeURIComponent(text);
-    if (engine === 'youdao') {
-        return `https://dict.youdao.com/dictvoice?audio=${encoded}&le=zh`;
-    }
-    if (engine === 'google') {
-        return `https://translate.google.com/translate_tts?ie=UTF-8&q=${encoded}&tl=zh-CN&client=tw-ob`;
-    }
-    return null;
-}
-
 function arrayBufferToBase64(buffer) {
     const bytes = new Uint8Array(buffer);
     const chunkSize = 0x8000;
@@ -120,49 +112,21 @@ function arrayBufferToBase64(buffer) {
     return btoa(binary);
 }
 
-async function fetchOnlineTts(engine, text) {
-    const url = ttsUrl(engine, text);
-    if (!url) {
-        return null;
-    }
-    const cacheKey = `${engine}:${text}`;
+/**
+ * Fetch a Qwen3 clip from the local helper, using the in-memory cache when
+ * possible. Returns a data URL string, or null on failure.
+ */
+async function fetchQwen3Audio(text, externalSignal) {
+    const voice = zhongwenOptions.qwen3Voice || 'dylan';
+    const cacheKey = `qwen3:${voice}:${text}`;
     const cached = ttsCacheGet(cacheKey);
     if (cached) {
         return cached;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TTS_TIMEOUT_MS);
-    try {
-        const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
-        if (!response.ok) {
-            return null;
-        }
-        const buffer = await response.arrayBuffer();
-        if (buffer.byteLength < 500 || buffer.byteLength > 2000000) {
-            return null;
-        }
-        const audio = `data:audio/mpeg;base64,${arrayBufferToBase64(buffer)}`;
-        ttsCacheSet(cacheKey, audio);
-        return audio;
-    } catch (e) {
-        return null;
-    } finally {
-        clearTimeout(timer);
-    }
-}
 
-async function fetchQwen3Tts(text, voice, externalSignal) {
-    const baseUrl = (zhongwenOptions.helperUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
-    const voiceName = voice || zhongwenOptions.qwen3Voice || 'vivian';
-    const cacheKey = `qwen3:${voiceName}:${text}`;
-    const cached = ttsCacheGet(cacheKey);
-    if (cached) {
-        return cached;
-    }
-    const url = `${baseUrl}/tts?engine=qwen3&text=${encodeURIComponent(text)}`
-        + `&voice=${encodeURIComponent(voiceName)}`;
+    const url = helperUrl(`/tts?engine=qwen3&text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), LOCAL_TTS_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), HELPER_TIMEOUT_MS);
     const abortFromExternal = () => controller.abort();
     if (externalSignal) {
         if (externalSignal.aborted) {
@@ -171,6 +135,7 @@ async function fetchQwen3Tts(text, voice, externalSignal) {
             externalSignal.addEventListener('abort', abortFromExternal, { once: true });
         }
     }
+
     try {
         const response = await fetch(url, { signal: controller.signal, credentials: 'omit' });
         if (!response.ok) {
@@ -199,72 +164,40 @@ async function fetchQwen3Tts(text, voice, externalSignal) {
 }
 
 /**
- * Synthesize speech with the local Qwen3-TTS helper or an online voice.
+ * Synthesize speech with the local Qwen3-TTS helper.
  *
- * Returns { ok: true, audio: dataUrl, engine } on success, or
- * { ok: false, fallback: true } when the caller should use the browser voice.
+ * Returns { ok: true, audio: dataUrl } on success, or { ok: false } when the
+ * helper is unavailable or a newer request superseded this one.
  */
-async function synthesizeSpeech(text, engine, voice) {
+async function synthesizeSpeech(text) {
     const clean = (text || '').trim();
     if (!clean) {
-        return { ok: false, fallback: true };
+        return { ok: false };
     }
 
-    // Latest request wins: cancel any in-flight local fetch and make older
-    // callers stop before falling through to another engine.
+    // Latest request wins: abort any in-flight fetch and ignore stale results.
     const seq = ++ttsRequestSeq;
     if (activeLocalAbort) {
         activeLocalAbort.abort();
+    }
+    const controller = new AbortController();
+    activeLocalAbort = controller;
+    const audio = await fetchQwen3Audio(clean, controller.signal);
+    if (activeLocalAbort === controller) {
         activeLocalAbort = null;
     }
-
-    if (engine === 'browser') {
-        return { ok: false, fallback: true };
+    if (seq !== ttsRequestSeq || !audio) {
+        return { ok: false };
     }
-    let order;
-    if (engine === 'qwen3') {
-        order = ['qwen3'];
-    } else if (engine === 'youdao') {
-        order = ['youdao'];
-    } else if (engine === 'google') {
-        order = ['google'];
-    } else {
-        // Auto: prefer the local GPU helper when it is running.
-        order = ['qwen3', 'youdao', 'google'];
-    }
-    for (const candidate of order) {
-        if (seq !== ttsRequestSeq) {
-            return { ok: false, fallback: true };
-        }
-        let audio;
-        if (candidate === 'qwen3') {
-            const controller = new AbortController();
-            activeLocalAbort = controller;
-            audio = await fetchQwen3Tts(clean, voice, controller.signal);
-            if (activeLocalAbort === controller) {
-                activeLocalAbort = null;
-            }
-        } else {
-            audio = await fetchOnlineTts(candidate, clean);
-        }
-        if (seq !== ttsRequestSeq) {
-            // A newer pronunciation request superseded this one.
-            return { ok: false, fallback: true };
-        }
-        if (audio) {
-            return { ok: true, audio, engine: candidate };
-        }
-    }
-    return { ok: false, fallback: true };
+    return { ok: true, audio, engine: 'qwen3' };
 }
 
-function clearCachedAudio(text) {
+async function clearCachedAudio(text) {
     const clean = (text || '').trim();
     if (!clean) {
-        return Promise.resolve({ ok: false, error: 'empty text' });
+        return { ok: false, error: 'empty text' };
     }
 
-    // Drop every in-memory entry for this word (Qwen3 per voice, Youdao, Google).
     let memoryRemoved = 0;
     const suffix = `:${clean}`;
     for (const key of Array.from(ttsCache.keys())) {
@@ -274,22 +207,22 @@ function clearCachedAudio(text) {
         }
     }
 
-    const baseUrl = (zhongwenOptions.helperUrl || 'http://127.0.0.1:8766').replace(/\/+$/, '');
-    const url = `${baseUrl}/cache/clear?text=${encodeURIComponent(clean)}`;
-    return fetch(url, { method: 'POST', credentials: 'omit' })
-        .then(response => (response.ok ? response.json() : null))
-        .then(result => ({
-            ok: true,
-            text: clean,
-            memoryRemoved: memoryRemoved,
-            helperRemoved: result && typeof result.removed === 'number' ? result.removed : null
-        }))
-        .catch(() => ({
-            ok: true,
-            text: clean,
-            memoryRemoved: memoryRemoved,
-            helperRemoved: null
-        }));
+    let helperRemoved = null;
+    try {
+        const response = await fetch(helperUrl(`/cache/clear?text=${encodeURIComponent(clean)}`), {
+            method: 'POST',
+            credentials: 'omit'
+        });
+        if (response.ok) {
+            const result = await response.json();
+            if (result && typeof result.removed === 'number') {
+                helperRemoved = result.removed;
+            }
+        }
+    } catch (e) {
+        // Helper offline: the in-memory cache was still cleared.
+    }
+    return { ok: true, text: clean, memoryRemoved, helperRemoved };
 }
 
 function broadcastOptions() {
@@ -568,7 +501,7 @@ chrome.runtime.onMessage.addListener(function (request, sender, callback) {
             break;
 
         case 'tts': {
-            synthesizeSpeech(request.text, request.engine).then(result => {
+            synthesizeSpeech(request.text).then(result => {
                 if (typeof callback === 'function') {
                     callback(result);
                 }

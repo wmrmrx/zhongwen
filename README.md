@@ -10,15 +10,10 @@
   for slow playback.
 - **Clickable controls:** every word pop-up now has **Pronounce** and **Slow** buttons, so mouse users
   get TTS too.
-- **Voice engines (Options → Text-to-Speech):**
-  - **Auto (default):** tries the local **Qwen3-TTS 0.6B GPU helper** first, then Youdao's online
-    Mandarin voice, then Google Translate's online voice, then the browser's built-in speech
-    synthesis.
-  - **Qwen3-TTS 0.6B offline neural** — best local quality on an NVIDIA GPU through the helper
-    (see below).
-  - **Youdao online**, **Google Translate online**, or **Browser / system voice (offline, basic)**.
-  - **Qwen3 voice** selector with five Chinese voices.
-  - Use **Test pronunciation** in Options to compare engines and speeds.
+- **Qwen3-TTS voice only:** all speech comes from **Qwen3-TTS 0.6B CustomVoice** through the local
+  GPU helper (no online TTS, no browser voice fallback). Options has a five-voice selector (default:
+  **Dylan**) and **Test pronunciation** buttons. If the helper is not running, the pop-up reports
+  `Qwen3 helper unavailable` instead of playing anything.
 - **Optional auto-play:** speak each hovered word immediately when its pop-up opens (off by
   default). Moving to another word or moving away stops the current auto-speech; stale requests are
   aborted and the helper drops superseded requests, so hovered words don't pile up in a queue.
@@ -29,10 +24,9 @@
 - **Lazy dictionary loading:** lookups still work if a word is hovered before the dictionary has
   finished loading.
 
-Online voices send only the looked-up word to Youdao or Google Translate. Choose **Qwen3-TTS** or
-**Browser / system voice** if you want no words to leave your computer.
+No words are sent over the network: speech is synthesized locally by Qwen3-TTS on your GPU.
 
-### Optional offline neural voice: Qwen3-TTS 0.6B (NVIDIA GPU)
+### Offline voice: Qwen3-TTS 0.6B (NVIDIA GPU)
 
 The local helper serves Qwen3-TTS 12Hz 0.6B CustomVoice (Apache-2.0), a 2026 open-weight model
 with very natural Mandarin, on `127.0.0.1:8766`. It runs in BF16 on an NVIDIA GPU using about
@@ -54,17 +48,16 @@ zhongwen-tts
 # or: helper/start.sh
 ```
 
-Then open **Options → Text-to-Speech** and pick **Qwen3-TTS 0.6B offline neural**, or leave
-**Auto**, which prefers Qwen3-TTS and falls back to the online voices. Everything is installed under
-`~/.local/share/zhongwen-tts/`; no system packages or root access are needed. The helper binds only
-to `127.0.0.1` and never sends text over the network.
+Then open **Options → Text-to-Speech** and choose the Qwen3-TTS voice (Dylan by default).
+Everything is installed under `~/.local/share/zhongwen-tts/`; no system packages or root access are
+needed. The helper binds only to `127.0.0.1` and never sends text over the network.
 
 **Audio caching:** the first playback of a new word is synthesized on demand (about 1–2 s), then
 saved to `~/.local/share/zhongwen-tts/cache/qwen3/<voice>/`. Leading and trailing silence is trimmed
 from each clip before playback/caching, so short words don't sit in silence before speaking.
 Generated clips are validated before caching: near-silent, sluggish/runaway-long outputs are retried
-and never written to the cache. If all retries fail, the helper returns an error and the extension
-falls back to the next voice engine. Every later playback of that word and
+and never written to the cache. If all retries fail, the helper returns an error and the pop-up
+reports it. Every later playback of that word and
 voice is served from disk in milliseconds, even after restarting the helper or Firefox. The cache is
 capped at **10 GB by default** with LRU eviction: when the cap is exceeded, the least recently used
 clips (by last play time, persisted across restarts) are deleted first. Change the cap with
@@ -138,7 +131,7 @@ It also contains useful features for learners of the Chinese language.
   next word, or the previous character.
 - **TTS fork addition:** speaks the highlighted word in Mandarin with
   <kbd>P</kbd> (normal) or <kbd>Shift</kbd> + <kbd>P</kbd> (slow), using a
-  natural online voice with an offline browser-voice fallback.
+  local Qwen3-TTS offline voice (NVIDIA GPU helper).
 - Allows you to add words to a built-in word list. Words from this list can be
   exported to a text file for further processing, such as importing the words
   into [Anki](https://apps.ankiweb.net).

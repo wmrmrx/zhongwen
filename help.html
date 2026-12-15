@@ -12,12 +12,15 @@
         <h1 class="my-3">Zhongwen TTS Help</h1>
 
         <p>This fork adds text-to-speech to Zhongwen's keyboard-driven reading workflow.
-            Move through a page with <kbd>N</kbd>, <kbd>M</kbd>, and <kbd>B</kbd>, then press
-            <kbd>P</kbd> to hear the highlighted word. Use the <b>Pronounce</b> and <b>Slow</b>
-            buttons in the pop-up with a mouse, or choose a voice engine in the options page.
-            For high-quality offline speech, install and run the local Qwen3-TTS helper
-            (<code>helper/install.sh</code>, then <code>zhongwen-tts</code> or
-            <code>helper/start.sh</code>) and select <b>Qwen3-TTS</b> in Options.</p>
+            Move through a page with <kbd>J</kbd>/<kbd>K</kbd> for words and <kbd>H</kbd>/<kbd>L</kbd>
+            for characters (or the original <kbd>N</kbd>/<kbd>B</kbd>/<kbd>M</kbd> keys), then press
+            <kbd>P</kbd> to hear the highlighted word, or <kbd>Shift</kbd> + <kbd>P</kbd> for slow
+            playback. You can also use the <b>Pronounce</b>, <b>Slow</b>, and <b>Clear cache</b>
+            buttons in the pop-up.</p>
+        <p>Speech uses the local Qwen3-TTS 0.6B GPU helper only. Install it with
+            <code>helper/install.sh</code>, start it with <code>zhongwen-tts</code> (or
+            <code>helper/start.sh</code>), and pick a voice in Options (Dylan by default). If the
+            helper is not running, the pop-up will say <b>Qwen3 helper unavailable</b>.</p>
 
         <h3>Keyboard shortcuts</h3>
         <table class="table table-sm">
