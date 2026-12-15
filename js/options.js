@@ -40,7 +40,7 @@ function loadVals() {
     const skritterTLD = localStorage['skritterTLD'] || 'com';
     document.querySelector(`input[name="skritterTLD"][value="${skritterTLD}"]`).checked = true;
 
-    const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'no';
+    const ttsAutoPlay = localStorage['ttsAutoPlay'] || 'yes';
     document.querySelector('#ttsAutoPlay').checked = ttsAutoPlay === 'yes';
 
     const qwen3Voice = localStorage['qwen3Voice'] || 'dylan';

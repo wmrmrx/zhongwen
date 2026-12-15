@@ -14,9 +14,10 @@
   GPU helper (no online TTS, no browser voice fallback). Options has a five-voice selector (default:
   **Dylan**) and **Test pronunciation** buttons. If the helper is not running, the pop-up reports
   `Qwen3 helper unavailable` instead of playing anything.
-- **Optional auto-play:** speak each hovered word immediately when its pop-up opens (off by
-  default). Moving to another word or moving away stops the current auto-speech; stale requests are
-  aborted and the helper drops superseded requests, so hovered words don't pile up in a queue.
+- **Auto-play (on by default):** speak each hovered word immediately when its pop-up opens (can be
+  turned off in Options). Moving to another word or moving away stops the current auto-speech; stale
+  requests are aborted and the helper drops superseded requests, so hovered words don't pile up in a
+  queue.
 - **Per-word cache clearing:** if a generated clip sounds wrong, press <kbd>Shift</kbd> + <kbd>C</kbd>
   (or click **Clear cache** in the pop-up) to delete cached audio for the selected word from both the
   extension's memory cache and the helper's disk cache. The next pronounce regenerates it fresh.

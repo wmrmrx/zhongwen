@@ -70,7 +70,7 @@ let zhongwenOptions = window.zhongwenOptions = {
     vocab: localStorage['vocab'] || 'yes',
     simpTrad: localStorage['simpTrad'] || 'classic',
     toneColorScheme: localStorage['toneColorScheme'] || 'standard',
-    ttsAutoPlay: localStorage['ttsAutoPlay'] || 'no',
+    ttsAutoPlay: localStorage['ttsAutoPlay'] || 'yes',
     qwen3Voice: localStorage['qwen3Voice'] || 'dylan',
     helperUrl: localStorage['helperUrl'] || DEFAULT_HELPER_URL
 };
