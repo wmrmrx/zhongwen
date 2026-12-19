@@ -1,0 +1,673 @@
+#!/usr/bin/env python3
+"""Command-line client for the Zhongwen TTS helper and its on-disk cache.
+
+Examples:
+    zhongwen-tts-cli 你好
+    zhongwen-tts-cli say -v vivian -o hello.wav "你好"
+    zhongwen-tts-cli cache stats
+    zhongwen-tts-cli cache list
+    zhongwen-tts-cli cache clear "你好"
+    zhongwen-tts-cli cache clear --all
+    zhongwen-tts-cli voices
+    zhongwen-tts-cli status
+
+Cached clips are read straight from disk, so they still work when the helper
+is stopped. Uncached text is sent to the local helper over HTTP.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import wave
+from pathlib import Path
+
+CACHE_NAMESPACE = "qwen3-1.7b"
+MAX_TEXT_LENGTH = 200
+QWEN3_DEFAULT_VOICE = "dylan"
+QWEN3_VOICES = {
+    "vivian": {"speaker": "Vivian", "label": "Vivian — bright young female (Chinese)"},
+    "serena": {"speaker": "Serena", "label": "Serena — warm, gentle female (Chinese)"},
+    "uncle_fu": {"speaker": "Uncle_Fu", "label": "Uncle Fu — seasoned, mellow male (Chinese)"},
+    "dylan": {"speaker": "Dylan", "label": "Dylan — youthful Beijing male"},
+    "eric": {"speaker": "Eric", "label": "Eric — lively Chengdu male"},
+    "ryan": {"speaker": "Ryan", "label": "Ryan — dynamic male (English)"},
+    "aiden": {"speaker": "Aiden", "label": "Aiden — sunny male (English)"},
+    "ono_anna": {"speaker": "Ono_Anna", "label": "Ono Anna — playful female (Japanese)"},
+    "sohee": {"speaker": "Sohee", "label": "Sohee — warm female (Korean)"},
+}
+
+DEFAULT_HELPER_URL = "http://127.0.0.1:8766"
+DEFAULT_TIMEOUT = 120.0
+VERSION = "1.0"
+
+# Local helper is always contacted directly, never through a proxy.
+_HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class CliError(Exception):
+    """An expected user-facing error."""
+
+
+# --- small helpers ---------------------------------------------------------
+def default_data_dir() -> Path:
+    override = os.environ.get("ZHONGWEN_TTS_DATA_DIR")
+    if override:
+        return Path(override).expanduser()
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "zhongwen-tts"
+
+
+def cache_path(cache_dir: Path, voice: str, text: str) -> Path:
+    key = f"{CACHE_NAMESPACE}\0{voice}\0{text}".encode("utf-8")
+    digest = hashlib.sha256(key).hexdigest()
+    return cache_dir / CACHE_NAMESPACE / voice / f"{digest}.wav"
+
+
+def human_size(num_bytes: int) -> str:
+    value = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{int(value)} B"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def wav_duration(data: bytes) -> float | None:
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            rate = wav.getframerate() or 24000
+            return wav.getnframes() / float(rate)
+    except (wave.Error, EOFError):
+        return None
+
+
+def file_wav_duration(path: Path) -> float | None:
+    try:
+        with wave.open(str(path), "rb") as wav:
+            rate = wav.getframerate() or 24000
+            return wav.getnframes() / float(rate)
+    except (wave.Error, EOFError, OSError):
+        return None
+
+
+def resolve_cache_dir(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).expanduser()
+    env = os.environ.get("ZHONGWEN_TTS_CACHE_DIR")
+    if env:
+        return Path(env).expanduser()
+    return default_data_dir() / "cache"
+
+
+def resolve_helper_url(explicit: str | None) -> str:
+    url = (
+        explicit
+        or os.environ.get("ZHONGWEN_TTS_URL")
+        or os.environ.get("ZHONGWEN_TTS_HELPER_URL")
+        or DEFAULT_HELPER_URL
+    )
+    return url.rstrip("/")
+
+
+def iter_cache_files(cache_dir: Path, voice: str | None = None) -> list[Path]:
+    root = cache_dir / CACHE_NAMESPACE
+    if voice:
+        return sorted((root / voice).glob("*.wav"))
+    return sorted(root.rglob("*.wav"))
+
+
+def voice_from_path(cache_dir: Path, path: Path) -> str:
+    try:
+        rel = path.relative_to(cache_dir / CACHE_NAMESPACE)
+        return rel.parts[0] if len(rel.parts) > 1 else "?"
+    except ValueError:
+        return "?"
+
+
+def cache_summary(cache_dir: Path, voice: str | None = None) -> dict:
+    voices: dict[str, dict[str, int]] = {}
+    total_count = 0
+    total_bytes = 0
+    for path in iter_cache_files(cache_dir, voice):
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        name = voice_from_path(cache_dir, path)
+        entry = voices.setdefault(name, {"clips": 0, "bytes": 0})
+        entry["clips"] += 1
+        entry["bytes"] += size
+        total_count += 1
+        total_bytes += size
+    return {
+        "path": str(cache_dir),
+        "namespace": CACHE_NAMESPACE,
+        "clips": total_count,
+        "bytes": total_bytes,
+        "voices": voices,
+    }
+
+
+# --- cache / helper access -------------------------------------------------
+def lookup_cached(cache_dir: Path, voice: str, text: str) -> tuple[bytes, Path] | None:
+    path = cache_path(cache_dir, voice, text)
+    try:
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
+    except OSError:
+        return None
+    if wav_duration(data) is None:
+        # Corrupt/incomplete cache entry: let the helper regenerate it.
+        return None
+    try:
+        os.utime(path, None)  # refresh LRU recency, matching the helper
+    except OSError:
+        pass
+    return data, path
+
+
+def fetch_from_helper(
+    base_url: str,
+    text: str,
+    voice: str,
+    *,
+    no_cache: bool,
+    timeout: float,
+) -> tuple[bytes, dict]:
+    params = {"engine": "qwen3", "text": text, "voice": voice}
+    if no_cache:
+        params["no_cache"] = "1"
+    url = f"{base_url}/tts?{urllib.parse.urlencode(params)}"
+    request = urllib.request.Request(url, headers={"Accept": "audio/wav"})
+    try:
+        with _HTTP.open(request, timeout=timeout) as response:
+            content_type = (response.headers.get("Content-Type") or "").lower()
+            if "audio" not in content_type:
+                raise CliError(f"helper returned unexpected content type: {content_type or 'none'}")
+            data = response.read()
+            meta = {
+                "cached": response.headers.get("X-TTS-Cached") == "1",
+                "generation_ms": response.headers.get("X-TTS-Generation-Ms"),
+                "voice": response.headers.get("X-TTS-Voice") or voice,
+                "duration": response.headers.get("X-TTS-Duration"),
+            }
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            payload = json.loads(exc.read().decode("utf-8", "replace"))
+            detail = payload.get("error") or payload.get("message") or ""
+        except Exception:
+            pass
+        raise CliError(
+            f"helper returned HTTP {exc.code}" + (f": {detail}" if detail else "")
+        ) from exc
+    except urllib.error.URLError as exc:
+        raise CliError(
+            f"helper is not reachable at {base_url} ({exc.reason}). "
+            "Start it with helper/start.sh"
+        ) from exc
+    except TimeoutError as exc:
+        raise CliError(f"helper timed out after {timeout:g}s") from exc
+    if wav_duration(data) is None:
+        raise CliError("helper returned audio that is not a valid WAV file")
+    return data, meta
+
+
+def fetch_health(base_url: str, timeout: float = 2.0) -> dict:
+    try:
+        with _HTTP.open(f"{base_url}/health", timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise CliError(f"helper returned HTTP {exc.code}") from exc
+    except urllib.error.URLError as exc:
+        raise CliError(f"not reachable ({exc.reason})") from exc
+    except (TimeoutError, ValueError) as exc:
+        raise CliError(str(exc)) from exc
+
+
+# --- playback / output -----------------------------------------------------
+PLAYERS = (
+    ("ffplay", ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]),
+    ("pw-play", ["pw-play"]),
+    ("paplay", ["paplay"]),
+    ("mpv", ["mpv", "--no-video", "--really-quiet"]),
+    ("play", ["play", "-q"]),
+    ("aplay", ["aplay", "-q"]),
+    ("afplay", ["afplay"]),
+)
+
+
+def play_audio(data: bytes, cached_path: Path | None, player_arg: str | None) -> None:
+    path = cached_path
+    temp_path: Path | None = None
+    if path is None or not path.is_file():
+        fd, tmp = tempfile.mkstemp(prefix="zhongwen-tts-", suffix=".wav")
+        os.close(fd)
+        temp_path = Path(tmp)
+        try:
+            temp_path.write_bytes(data)
+        except OSError as exc:
+            raise CliError(f"could not write temporary audio file: {exc}") from exc
+        path = temp_path
+
+    try:
+        if player_arg:
+            command = shlex.split(player_arg)
+            if not command:
+                raise CliError("--player is empty")
+            if "{file}" in player_arg:
+                command = [part.replace("{file}", str(path)) for part in command]
+            else:
+                command = [*command, str(path)]
+        else:
+            command = []
+            for executable, template in PLAYERS:
+                if shutil.which(executable):
+                    command = [*template, str(path)]
+                    break
+            if not command:
+                names = ", ".join(name for name, _ in PLAYERS)
+                raise CliError(
+                    f"no audio player found (tried {names}); pass --player or use -o FILE"
+                )
+        try:
+            subprocess.run(command, check=True)
+        except FileNotFoundError as exc:
+            raise CliError(f"audio player not found: {command[0]}") from exc
+        except subprocess.CalledProcessError as exc:
+            raise CliError(
+                f"audio player {command[0]} exited with status {exc.returncode}"
+            ) from exc
+    finally:
+        if temp_path is not None:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def read_text_args(parts: list[str]) -> str:
+    if parts == ["-"]:
+        return sys.stdin.read().strip()
+    return " ".join(parts).strip()
+
+
+# --- commands --------------------------------------------------------------
+def cmd_say(args: argparse.Namespace) -> int:
+    if not args.text:
+        if sys.stdin.isatty():
+            raise CliError("no text to speak (pass TEXT or pipe text on stdin)")
+        text = sys.stdin.read().strip()
+    else:
+        text = read_text_args(args.text)
+    if not text:
+        raise CliError("no text to speak")
+    if len(text) > MAX_TEXT_LENGTH:
+        raise CliError(
+            f"text is too long ({len(text)} chars); the helper accepts up to {MAX_TEXT_LENGTH} chars"
+        )
+
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    base_url = resolve_helper_url(args.helper_url)
+
+    data: bytes | None = None
+    cached_path: Path | None = None
+    source = ""
+    meta: dict = {}
+
+    if not args.no_cache:
+        hit = lookup_cached(cache_dir, args.voice, text)
+        if hit is not None:
+            data, cached_path = hit
+            source = "cache"
+
+    if data is None:
+        data, meta = fetch_from_helper(
+            base_url,
+            text,
+            args.voice,
+            no_cache=args.no_cache,
+            timeout=args.timeout,
+        )
+        source = "helper-cache" if meta.get("cached") else "synthesized"
+
+    duration = wav_duration(data)
+    if args.output:
+        if args.output == "-":
+            try:
+                sys.stdout.buffer.write(data)
+                sys.stdout.buffer.flush()
+            except BrokenPipeError:
+                return 0
+        else:
+            out_path = Path(args.output).expanduser()
+            try:
+                out_path.write_bytes(data)
+            except OSError as exc:
+                raise CliError(f"could not write {out_path}: {exc}") from exc
+            if not args.quiet:
+                print(
+                    f"wrote {out_path} | {args.voice} | "
+                    f"{duration:.2f}s | {human_size(len(data))} | {source}",
+                    file=sys.stderr,
+                )
+    else:
+        if not args.quiet:
+            gen = meta.get("generation_ms")
+            extra = f" | generated in {float(gen):.0f}ms" if gen else ""
+            print(
+                f"{source} | {args.voice} | {duration:.2f}s | {human_size(len(data))}{extra}",
+                file=sys.stderr,
+            )
+        play_audio(data, cached_path, args.player)
+    return 0
+
+
+def cmd_cache_stats(args: argparse.Namespace) -> int:
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    summary = cache_summary(cache_dir, args.voice)
+    if args.json:
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+    print(f"Cache: {summary['path']}")
+    print(f"Namespace: {summary['namespace']}")
+    print(f"Clips: {summary['clips']}")
+    print(f"Size: {human_size(summary['bytes'])}")
+    if summary["voices"]:
+        name_width = max(5, max(len(name) for name in summary["voices"]))
+        print("Voices:")
+        for name in sorted(summary["voices"]):
+            entry = summary["voices"][name]
+            print(
+                f"  {name:<{name_width}}  {entry['clips']:>5} clips  "
+                f"{human_size(entry['bytes']):>10}"
+            )
+    return 0
+
+
+def cmd_cache_list(args: argparse.Namespace) -> int:
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    rows = []
+    for path in iter_cache_files(cache_dir, args.voice):
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        duration = file_wav_duration(path)
+        rows.append(
+            {
+                "voice": voice_from_path(cache_dir, path),
+                "clip": path.stem[:12],
+                "duration": round(duration, 3) if duration is not None else None,
+                "bytes": stat.st_size,
+                "last_used": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
+                "mtime": stat.st_mtime,
+                "path": str(path),
+            }
+        )
+    rows.sort(key=lambda row: row["mtime"], reverse=True)
+
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print("Cache is empty.")
+        return 0
+
+    print(f"{'VOICE':<10} {'CLIP':<12} {'DURATION':>8}  {'SIZE':>10}  {'LAST USED':<19}")
+    for row in rows:
+        dur = f"{row['duration']:.2f}s" if row["duration"] is not None else "-"
+        line = (
+            f"{row['voice']:<10} {row['clip']:<12} {dur:>8}  "
+            f"{human_size(row['bytes']):>10}  {row['last_used']:<19}"
+        )
+        if args.paths:
+            line += f"  {row['path']}"
+        print(line)
+    print(f"\n{len(rows)} clip(s), {human_size(sum(row['bytes'] for row in rows))}")
+    return 0
+
+
+def cmd_cache_clear(args: argparse.Namespace) -> int:
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    if args.all and args.text:
+        raise CliError("use either TEXT or --all, not both")
+    if not args.all and not args.text:
+        raise CliError("specify text to clear or --all")
+
+    removed = 0
+    freed = 0
+    if args.all:
+        for path in iter_cache_files(cache_dir, args.voice):
+            try:
+                size = path.stat().st_size
+                path.unlink()
+            except OSError:
+                continue
+            removed += 1
+            freed += size
+        root = cache_dir / CACHE_NAMESPACE
+        if root.is_dir():
+            for directory in sorted(root.rglob("*"), reverse=True):
+                if directory.is_dir():
+                    try:
+                        directory.rmdir()  # only removes empty directories
+                    except OSError:
+                        pass
+        label = "(all voices)" if not args.voice else f"(voice: {args.voice})"
+    else:
+        text = read_text_args(args.text)
+        if not text:
+            raise CliError("no text to clear")
+        voices = [args.voice] if args.voice else list(QWEN3_VOICES)
+        for voice in voices:
+            path = cache_path(cache_dir, voice, text)
+            try:
+                if not path.is_file():
+                    continue
+                size = path.stat().st_size
+                path.unlink()
+            except OSError:
+                continue
+            removed += 1
+            freed += size
+        label = f"for {text!r}"
+
+    if not args.quiet:
+        if removed:
+            print(f"Removed {removed} clip(s) {label} ({human_size(freed)})")
+        else:
+            print(f"No cached clips {label}")
+    return 0
+
+
+def cmd_cache_path(args: argparse.Namespace) -> int:
+    print(resolve_cache_dir(args.cache_dir))
+    return 0
+
+
+def cmd_voices(args: argparse.Namespace) -> int:
+    for name, info in QWEN3_VOICES.items():
+        suffix = " (default)" if name == QWEN3_DEFAULT_VOICE else ""
+        print(f"{name:<10} {info['label']}{suffix}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    base_url = resolve_helper_url(args.helper_url)
+    cache_dir = resolve_cache_dir(args.cache_dir)
+    summary = cache_summary(cache_dir)
+
+    health: dict | None = None
+    helper_error = ""
+    try:
+        health = fetch_health(base_url)
+    except CliError as exc:
+        helper_error = str(exc)
+
+    payload = {
+        "helper_url": base_url,
+        "helper_online": health is not None,
+        "helper": health,
+        "helper_error": helper_error or None,
+        "cache": summary,
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        if health is not None:
+            print(f"Helper: online at {base_url}")
+            print(f"  engine: {health.get('engine', '?')}")
+            print(f"  device: {health.get('device', '?')}")
+            print(f"  default voice: {health.get('default_voice', '?')}")
+        else:
+            print(f"Helper: offline at {base_url} ({helper_error})")
+            print("  start it with helper/start.sh")
+        print(f"Cache: {summary['path']}")
+        print(f"  {summary['clips']} clip(s), {human_size(summary['bytes'])}")
+    return 0 if health is not None else 1
+
+
+# --- argument parsing ------------------------------------------------------
+def add_common_options(
+    parser: argparse.ArgumentParser,
+    *,
+    with_voice: str | None = None,
+) -> None:
+    """Add shared options. with_voice is None, "speak" or "filter"."""
+    parser.add_argument(
+        "--cache-dir",
+        help="cache directory (default: $ZHONGWEN_TTS_CACHE_DIR or <data dir>/cache)",
+    )
+    parser.add_argument(
+        "--helper-url",
+        help=f"helper URL (default: $ZHONGWEN_TTS_URL or {DEFAULT_HELPER_URL})",
+    )
+    if with_voice == "speak":
+        default_voice = os.environ.get("ZHONGWEN_TTS_VOICE") or QWEN3_DEFAULT_VOICE
+        parser.add_argument(
+            "-v",
+            "--voice",
+            choices=list(QWEN3_VOICES),
+            default=default_voice,
+            help=f"Qwen3 voice (default: {QWEN3_DEFAULT_VOICE})",
+        )
+    elif with_voice == "filter":
+        parser.add_argument(
+            "-v",
+            "--voice",
+            choices=list(QWEN3_VOICES),
+            default=None,
+            help="limit to one Qwen3 voice (default: all voices)",
+        )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="zhongwen-tts-cli",
+        description="Use Zhongwen's local Qwen3-TTS helper and audio cache from the command line.",
+    )
+    parser.add_argument("-V", "--version", action="version", version=f"%(prog)s {VERSION}")
+    subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
+
+    say = subparsers.add_parser(
+        "say",
+        help="speak text, write a WAV, or print it to stdout (default command)",
+        description=(
+            "Read text from the cache if available, otherwise synthesize it with the helper. "
+            "Plays through the first available audio player unless -o is given."
+        ),
+    )
+    add_common_options(say, with_voice="speak")
+    say.add_argument(
+        "text",
+        nargs="*",
+        metavar="TEXT",
+        help="text to speak, or - for stdin (reads stdin when omitted)",
+    )
+    say.add_argument("-o", "--output", metavar="FILE", help="write WAV to FILE instead of playing (- for stdout)")
+    say.add_argument("--no-cache", action="store_true", help="skip cache reads and writes; synthesize fresh")
+    say.add_argument("--player", metavar="CMD", help="audio player command (use {file} as placeholder)")
+    say.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="helper timeout in seconds")
+    say.add_argument("-q", "--quiet", action="store_true", help="suppress status messages")
+    say.set_defaults(func=cmd_say)
+
+    cache = subparsers.add_parser("cache", help="inspect or clear the persistent audio cache")
+    cache_sub = cache.add_subparsers(dest="cache_command", metavar="ACTION", required=True)
+
+    stats = cache_sub.add_parser("stats", help="show cache totals and per-voice counts")
+    add_common_options(stats, with_voice="filter")
+    stats.add_argument("--json", action="store_true", help="output JSON")
+    stats.set_defaults(func=cmd_cache_stats)
+
+    listing = cache_sub.add_parser("list", help="list cached clips (newest first)")
+    add_common_options(listing, with_voice="filter")
+    listing.add_argument("--json", action="store_true", help="output JSON")
+    listing.add_argument("--paths", action="store_true", help="include full file paths")
+    listing.set_defaults(func=cmd_cache_list)
+
+    clear = cache_sub.add_parser("clear", help="remove cached clip(s) for text, or all clips")
+    add_common_options(clear, with_voice="filter")
+    clear.add_argument("text", nargs="*", metavar="TEXT", help="text whose cached clips should be removed")
+    clear.add_argument("--all", action="store_true", help="remove every cached clip for the voice(s)")
+    clear.add_argument("-q", "--quiet", action="store_true", help="suppress output")
+    clear.set_defaults(func=cmd_cache_clear)
+
+    cache_path_cmd = cache_sub.add_parser("path", help="print the cache directory")
+    add_common_options(cache_path_cmd)
+    cache_path_cmd.set_defaults(func=cmd_cache_path)
+
+    voices = subparsers.add_parser("voices", help="list available Qwen3-TTS voices")
+    voices.set_defaults(func=cmd_voices)
+
+    status = subparsers.add_parser("status", help="show helper health and cache summary")
+    add_common_options(status)
+    status.add_argument("--json", action="store_true", help="output JSON")
+    status.set_defaults(func=cmd_status)
+
+    return parser
+
+
+def normalize_argv(argv: list[str]) -> list[str]:
+    known = {"say", "cache", "voices", "status"}
+    if not argv:
+        if not sys.stdin.isatty():
+            return ["say"]
+        return argv
+    if argv[0] in known or argv[0] in {"-h", "--help", "-V", "--version"}:
+        return argv
+    return ["say", *argv]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(normalize_argv(list(sys.argv[1:] if argv is None else argv)))
+    if not getattr(args, "command", None):
+        parser.print_help()
+        return 0
+    try:
+        return int(args.func(args))
+    except CliError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

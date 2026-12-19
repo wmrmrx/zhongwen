@@ -75,6 +75,39 @@ the cache with `--no-cache`, or move it with `--cache-dir PATH` (or the `ZHONGWE
 GPU is busy, only the newest one is allowed to run next; older waiting requests return immediately
 as superseded.
 
+### Command-line client
+
+`helper/zhongwen-tts-cli` is a small stdlib-only Python CLI for the same helper and disk cache.
+It does not need the helper's virtualenv. Cached clips are read straight from disk (so they still
+play when the helper is stopped); uncached text is sent to the running helper. The default voice is
+Dylan, or `$ZHONGWEN_TTS_VOICE`; the helper URL and cache directory can be set with
+`$ZHONGWEN_TTS_URL` and `$ZHONGWEN_TTS_CACHE_DIR` or `--helper-url` / `--cache-dir`.
+
+```bash
+# Optional: put it on PATH or add an alias
+ln -s ~/Projects/zhongwen/helper/zhongwen-tts-cli ~/.local/bin/zhongwen-tts-cli
+# alias zhtts=~/Projects/zhongwen/helper/zhongwen-tts-cli
+
+zhongwen-tts-cli 你好                         # speak (cache first, then helper)
+zhongwen-tts-cli say -v vivian "你好"         # choose a voice
+zhongwen-tts-cli say -o hello.wav "你好"      # save WAV instead of playing
+zhongwen-tts-cli say -o - "你好" > hello.wav  # WAV to stdout
+echo "你好" | zhongwen-tts-cli                # read text from stdin
+zhongwen-tts-cli say --no-cache "你好"        # bypass cache, synthesize fresh
+
+zhongwen-tts-cli voices                       # list available voices
+zhongwen-tts-cli status                       # helper health + cache summary
+zhongwen-tts-cli cache path                   # print the cache directory
+zhongwen-tts-cli cache stats                  # clip counts and size per voice
+zhongwen-tts-cli cache list                   # list clips, newest first
+zhongwen-tts-cli cache clear "你好"           # delete cached clip(s) for text
+zhongwen-tts-cli cache clear --all            # delete the whole cache
+```
+
+Playback uses the first available of `ffplay`, `pw-play`, `paplay`, `mpv`, `play`, `aplay`, or
+`afplay`; override it with `--player` (for example `--player "mpv --no-video {file}"`). Text is
+limited to the helper's 200-character per-request limit.
+
 ### Install this fork in Firefox
 
 No build step is required:
